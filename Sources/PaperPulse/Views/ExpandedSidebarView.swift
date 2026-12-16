@@ -161,20 +161,12 @@ public struct ExpandedSidebarView: View {
 
         return HStack(spacing: 5) {
             HStack(spacing: 8) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [GlassTheme.emerald, GlassTheme.emeraldDeep],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 28, height: 28)
-                    Image(systemName: "waveform.path.ecg")
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundStyle(Color(red: 0.04, green: 0.14, blue: 0.06))
-                }
+                LiveECGPulseBadgeView(
+                    store: store,
+                    interactionState: interactionState,
+                    size: 28,
+                    cornerRadius: 9
+                )
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text("PaperPulse")
@@ -431,6 +423,8 @@ public struct ExpandedSidebarView: View {
                 if let targetDate {
                     Text(DeadlineTimeEngine.formatSprintPrecisionCountdown(to: targetDate, from: store.now))
                         .font(.system(size: 11.5, weight: .bold, design: .rounded).monospacedDigit())
+                        .contentTransition(.numericText(countsDown: true))
+                        .animation(.easeOut(duration: 0.18), value: store.now)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(GlassTheme.lockAmber)
@@ -511,20 +505,47 @@ public struct ExpandedSidebarView: View {
                     .foregroundStyle(GlassTheme.textSecondary)
             }
 
+            // Smooth Pre-Flight Readiness Progress Bar
+            GeometryReader { barGeo in
+                let ratio = CGFloat(sprint.completedCount) / CGFloat(max(1, sprint.checklist.count))
+                let allDone = sprint.completedCount == sprint.checklist.count
+                ZStack(alignment: .leading) {
+                    Capsule(style: .continuous)
+                        .fill(Color.white.opacity(0.09))
+                    Capsule(style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: allDone
+                                    ? [GlassTheme.emerald, Color.white.opacity(0.92)]
+                                    : [GlassTheme.lockAmber, GlassTheme.emerald],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(4, barGeo.size.width * ratio))
+                        .shadow(color: (allDone ? GlassTheme.emerald : GlassTheme.lockAmber).opacity(0.45), radius: 4)
+                        .animation(GlassTheme.quintOutAnimation, value: sprint.completedCount)
+                }
+            }
+            .frame(height: 3.5)
+
             // Compact Checklist Items
             VStack(alignment: .leading, spacing: 3.5) {
                 ForEach(sprint.checklist) { chk in
                     Button {
                         HapticEngine.subtleTick()
-                        store.toggleSprintChecklistItem(chk.id)
+                        withAnimation(GlassTheme.quintOutAnimation) {
+                            store.toggleSprintChecklistItem(chk.id)
+                        }
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: chk.isDone ? "checkmark.circle.fill" : "circle")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(chk.isDone ? GlassTheme.emerald : GlassTheme.textMuted)
+                                .scaleEffect(chk.isDone ? 1.08 : 1.0)
                             Text(chk.title)
                                 .font(.system(size: 10.5, weight: chk.isDone ? .regular : .medium))
-                                .strikethrough(chk.isDone, color: GlassTheme.textMuted)
+                                .strikethrough(chk.isDone, color: GlassTheme.emerald.opacity(0.75))
                                 .foregroundStyle(chk.isDone ? GlassTheme.textMuted : GlassTheme.textPrimary)
                                 .lineLimit(1)
                             Spacer(minLength: 0)
@@ -540,7 +561,10 @@ public struct ExpandedSidebarView: View {
                 .fill(Color.black.opacity(0.28))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(GlassTheme.lockAmber.opacity(0.42), lineWidth: 0.9)
+                        .strokeBorder(
+                            (sprint.completedCount == sprint.checklist.count ? GlassTheme.emerald : GlassTheme.lockAmber).opacity(0.48),
+                            lineWidth: 0.95
+                        )
                 )
         )
     }
@@ -913,10 +937,11 @@ public struct ExpandedSidebarView: View {
                         let norm = min(1.0, max(0.0, log(max(1.0, days + 1.0)) / log(120.0)))
                         let beadY = 12.0 + CGFloat(norm) * max(10.0, h - 24.0)
                         Circle()
-                            .fill(GlassTheme.emerald)
-                            .frame(width: 6, height: 6)
-                            .shadow(color: GlassTheme.emerald, radius: 5)
+                            .fill(days <= 7.0 ? GlassTheme.urgentCoral : GlassTheme.emerald)
+                            .frame(width: 6.5, height: 6.5)
+                            .shadow(color: days <= 7.0 ? GlassTheme.urgentCoral : GlassTheme.emerald, radius: 5.5)
                             .offset(x: 8, y: beadY)
+                            .animation(GlassTheme.quintOutAnimation, value: beadY)
                     }
                 }
             }

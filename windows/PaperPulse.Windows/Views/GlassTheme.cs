@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -7,6 +8,19 @@ using PaperPulse.Core.Models;
 
 namespace PaperPulse.Windows.Views
 {
+    public sealed class TrackedGlassIslandOptics
+    {
+        public Border RootIsland { get; init; } = null!;
+        public Border SurfaceSheen { get; init; } = null!;
+        public RadialGradientBrush SurfaceSheenBrush { get; init; } = null!;
+        public Border RimSpotlight { get; init; } = null!;
+        public RadialGradientBrush RimSpotlightBrush { get; init; } = null!;
+        public Border IgnitionFill { get; init; } = null!;
+        public Border IgnitionRim { get; init; } = null!;
+        public LinearGradientBrush IgnitionRimBrush { get; init; } = null!;
+        public RotateTransform IgnitionRotate { get; init; } = null!;
+    }
+
     public static class GlassTheme
     {
         public static readonly Color EmeraldColor = Color.FromRgb(126, 231, 135);     // #7EE787
@@ -32,6 +46,10 @@ namespace PaperPulse.Windows.Views
 
         public static readonly FontFamily UiFont = new FontFamily("Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI");
         public static readonly FontFamily MonoFont = new FontFamily("Cascadia Mono, Consolas, Segoe UI");
+
+        public static List<TrackedGlassIslandOptics> ActiveIslands { get; } = new List<TrackedGlassIslandOptics>();
+
+        public static void ClearTrackedIslands() => ActiveIslands.Clear();
 
         public static SolidColorBrush CreateFrozenBrush(Color c)
         {
@@ -69,18 +87,17 @@ namespace PaperPulse.Windows.Views
             AlphaBrush(Colors.Black, opacity);
 
         /// <summary>
-        /// Creates a floating frosted smoked-glass island container matching the macOS BehindWindow glass aesthetic.
-        /// Because WPF AllowsTransparency passes mouse clicks through Transparent regions automatically,
-        /// only these islands capture mouse interactions!
+        /// Creates a floating frosted smoked-glass island container with GPU-accelerated
+        /// cursor-tracked specular rim refraction and 360-degree sprint ignition sweep overlays.
         /// </summary>
         public static Border CreateGlassIsland(
             UIElement child,
             double cornerRadius = 20,
             double darkness = 0.46,
-            Color? accentRim = null)
+            Color? accentRim = null,
+            bool registerOptics = true)
         {
             var rimColor = accentRim ?? EmeraldColor;
-            // Effective smoked obsidian fill (ensures >= 4.5:1 contrast over white webpages/PDFs on Windows desktops)
             var baseAlpha = Math.Clamp(0.46 + darkness * 0.50, 0.52, 0.94);
 
             var bgGrad = new LinearGradientBrush
@@ -107,7 +124,110 @@ namespace PaperPulse.Windows.Views
             borderGrad.GradientStops.Add(new GradientStop(Color.FromArgb(78, rimColor.R, rimColor.G, rimColor.B), 1.0));
             borderGrad.Freeze();
 
-            return new Border
+            if (!registerOptics)
+            {
+                return new Border
+                {
+                    CornerRadius = new CornerRadius(cornerRadius),
+                    Background = bgGrad,
+                    BorderBrush = borderGrad,
+                    BorderThickness = new Thickness(1.0),
+                    SnapsToDevicePixels = true,
+                    UseLayoutRounding = true,
+                    Effect = new DropShadowEffect
+                    {
+                        Color = Colors.Black,
+                        BlurRadius = 16,
+                        ShadowDepth = 5,
+                        Direction = 270,
+                        Opacity = 0.34
+                    },
+                    Child = child
+                };
+            }
+
+            // Mutable GPU RadialGradientBrushes for zero-allocation cursor specular foil sheen & cut-glass rim
+            var sheenBrush = new RadialGradientBrush
+            {
+                MappingMode = BrushMappingMode.Absolute,
+                RadiusX = 165,
+                RadiusY = 165,
+                Center = new Point(-300, -300),
+                GradientOrigin = new Point(-300, -300)
+            };
+            sheenBrush.GradientStops.Add(new GradientStop(Color.FromArgb(28, rimColor.R, rimColor.G, rimColor.B), 0.0));
+            sheenBrush.GradientStops.Add(new GradientStop(Color.FromArgb(12, 255, 255, 255), 0.45));
+            sheenBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 1.0));
+
+            var sheenBorder = new Border
+            {
+                CornerRadius = new CornerRadius(cornerRadius),
+                Background = sheenBrush,
+                Opacity = 0.0,
+                IsHitTestVisible = false
+            };
+
+            var rimSpotBrush = new RadialGradientBrush
+            {
+                MappingMode = BrushMappingMode.Absolute,
+                RadiusX = 132,
+                RadiusY = 132,
+                Center = new Point(-300, -300),
+                GradientOrigin = new Point(-300, -300)
+            };
+            rimSpotBrush.GradientStops.Add(new GradientStop(Color.FromArgb(230, 255, 255, 255), 0.0));
+            rimSpotBrush.GradientStops.Add(new GradientStop(Color.FromArgb(175, rimColor.R, rimColor.G, rimColor.B), 0.42));
+            rimSpotBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, rimColor.R, rimColor.G, rimColor.B), 1.0));
+
+            var rimSpotBorder = new Border
+            {
+                CornerRadius = new CornerRadius(cornerRadius),
+                BorderBrush = rimSpotBrush,
+                BorderThickness = new Thickness(1.45),
+                Margin = new Thickness(-1.0),
+                Opacity = 0.0,
+                IsHitTestVisible = false
+            };
+
+            // Sprint Ignition / 5-of-5 Checklist All-Clear Rotating Comet Rim Sweep
+            var ignRotate = new RotateTransform(0, 0.5, 0.5);
+            var ignBrush = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(1, 0),
+                RelativeTransform = ignRotate
+            };
+            ignBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 252, 195, 72), 0.0));
+            ignBrush.GradientStops.Add(new GradientStop(Color.FromArgb(40, 252, 195, 72), 0.55));
+            ignBrush.GradientStops.Add(new GradientStop(Color.FromArgb(235, 252, 195, 72), 0.88));
+            ignBrush.GradientStops.Add(new GradientStop(Color.FromArgb(255, 255, 255, 255), 1.0));
+
+            var ignFill = new Border
+            {
+                CornerRadius = new CornerRadius(cornerRadius),
+                Background = AlphaBrush(LockAmberColor, 0.14),
+                Opacity = 0.0,
+                IsHitTestVisible = false
+            };
+
+            var ignRim = new Border
+            {
+                CornerRadius = new CornerRadius(cornerRadius),
+                BorderBrush = ignBrush,
+                BorderThickness = new Thickness(1.95),
+                Margin = new Thickness(-1.0),
+                Opacity = 0.0,
+                IsHitTestVisible = false
+            };
+
+            var layered = new Grid();
+            layered.Children.Add(sheenBorder);
+            layered.Children.Add(ignFill);
+            layered.Children.Add(child);
+            layered.Children.Add(rimSpotBorder);
+            layered.Children.Add(ignRim);
+
+            var rootIsland = new Border
             {
                 CornerRadius = new CornerRadius(cornerRadius),
                 Background = bgGrad,
@@ -118,13 +238,96 @@ namespace PaperPulse.Windows.Views
                 Effect = new DropShadowEffect
                 {
                     Color = Colors.Black,
-                    BlurRadius = 18,
-                    ShadowDepth = 6,
+                    BlurRadius = 16,
+                    ShadowDepth = 5,
                     Direction = 270,
                     Opacity = 0.34
                 },
-                Child = child
+                Child = layered
             };
+
+            ActiveIslands.Add(new TrackedGlassIslandOptics
+            {
+                RootIsland = rootIsland,
+                SurfaceSheen = sheenBorder,
+                SurfaceSheenBrush = sheenBrush,
+                RimSpotlight = rimSpotBorder,
+                RimSpotlightBrush = rimSpotBrush,
+                IgnitionFill = ignFill,
+                IgnitionRim = ignRim,
+                IgnitionRimBrush = ignBrush,
+                IgnitionRotate = ignRotate
+            });
+
+            return rootIsland;
+        }
+
+        public static void UpdateCursorSpecularForAll(Visual windowRoot, Point? cursorInWindowDip)
+        {
+            foreach (var opt in ActiveIslands)
+            {
+                if (cursorInWindowDip == null || !opt.RootIsland.IsVisible || opt.RootIsland.ActualWidth <= 1)
+                {
+                    opt.SurfaceSheen.Opacity = 0.0;
+                    opt.RimSpotlight.Opacity = 0.0;
+                    continue;
+                }
+
+                Point localPt;
+                try
+                {
+                    localPt = windowRoot.TransformToDescendant(opt.RootIsland).Transform(cursorInWindowDip.Value);
+                }
+                catch
+                {
+                    opt.SurfaceSheen.Opacity = 0.0;
+                    opt.RimSpotlight.Opacity = 0.0;
+                    continue;
+                }
+
+                var rect = new Rect(-140, -140, opt.RootIsland.ActualWidth + 280, opt.RootIsland.ActualHeight + 280);
+                if (!rect.Contains(localPt))
+                {
+                    opt.SurfaceSheen.Opacity = 0.0;
+                    opt.RimSpotlight.Opacity = 0.0;
+                    continue;
+                }
+
+                opt.SurfaceSheenBrush.Center = localPt;
+                opt.SurfaceSheenBrush.GradientOrigin = localPt;
+                opt.RimSpotlightBrush.Center = localPt;
+                opt.RimSpotlightBrush.GradientOrigin = localPt;
+                opt.SurfaceSheen.Opacity = 1.0;
+                opt.RimSpotlight.Opacity = 1.0;
+            }
+        }
+
+        public static void UpdateIgnitionSweepForAll(double? normalizedProgress, bool isEmeraldAllClear)
+        {
+            var beamColor = isEmeraldAllClear ? EmeraldColor : LockAmberColor;
+            foreach (var opt in ActiveIslands)
+            {
+                if (normalizedProgress == null || normalizedProgress.Value < 0 || normalizedProgress.Value > 1.0)
+                {
+                    opt.IgnitionFill.Opacity = 0.0;
+                    opt.IgnitionRim.Opacity = 0.0;
+                    continue;
+                }
+
+                var p = normalizedProgress.Value;
+                var eased = PaperPulse.Core.Services.MotionEffectsMath.EaseOutQuint(p);
+                var fade = p < 0.65 ? 1.0 : Math.Max(0.0, 1.0 - (p - 0.65) / 0.35);
+
+                if (opt.IgnitionRimBrush.GradientStops.Count >= 3)
+                {
+                    opt.IgnitionRimBrush.GradientStops[1].Color = Color.FromArgb(42, beamColor.R, beamColor.G, beamColor.B);
+                    opt.IgnitionRimBrush.GradientStops[2].Color = Color.FromArgb(240, beamColor.R, beamColor.G, beamColor.B);
+                }
+                opt.IgnitionFill.Background = AlphaBrush(beamColor, 0.14);
+                opt.IgnitionFill.Opacity = Math.Sin(p * Math.PI);
+                opt.IgnitionRotate.Angle = eased * 360.0 - 90.0;
+                opt.IgnitionRim.Opacity = fade;
+            }
         }
 
         public static Border CreateRankBadge(CCFRank rank)

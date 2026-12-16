@@ -117,6 +117,11 @@ public final class CCFDataStore: ObservableObject {
     @Published public private(set) var lastSyncDate: Date?
     @Published public var toastMessage: String?
 
+    // Dynamic Motion Event Tokens (Celebration Foil Confetti & Sprint Rim Ignition)
+    @Published public private(set) var celebrationBurstToken: Int = 0
+    @Published public private(set) var sprintIgnitionToken: Int = 0
+    @Published public private(set) var sprintIgnitionIsAllClear: Bool = false
+
     // Filtered Display Lists
     @Published public private(set) var overviewItems: [TrackedDisplayItem] = []
     @Published public private(set) var notificationItems: [TrackedDisplayItem] = []
@@ -343,6 +348,8 @@ public final class CCFDataStore: ObservableObject {
             if !isWatched(item) && item.category != .personalRevision {
                 preferences.watchedVenueKeys.insert(item.watchKey)
             }
+            sprintIgnitionIsAllClear = false
+            sprintIgnitionToken &+= 1
             showToast("🔥 已开启 \(title) 截稿冲刺舱")
         }
     }
@@ -350,8 +357,19 @@ public final class CCFDataStore: ObservableObject {
     public func toggleSprintChecklistItem(_ id: String) {
         guard var sprint = activeSprint,
               let idx = sprint.checklist.firstIndex(where: { $0.id == id }) else { return }
+        let wasAllDone = sprint.completedCount == sprint.checklist.count
         sprint.checklist[idx].isDone.toggle()
         activeSprint = sprint
+        if !wasAllDone && sprint.completedCount == sprint.checklist.count {
+            sprintIgnitionIsAllClear = true
+            sprintIgnitionToken &+= 1
+            showToast("✨ 冲刺自检 \(sprint.checklist.count)/\(sprint.checklist.count) 全部就绪，祝顺利中稿！")
+        }
+    }
+
+    public func triggerCelebrationBurst() {
+        guard preferences.enableDynamicEffects else { return }
+        celebrationBurstToken &+= 1
     }
 
     public func linkLocalPaperPDF(path: String, pageLimit: Int? = nil) {
@@ -570,7 +588,12 @@ public final class CCFDataStore: ObservableObject {
         if let item = unfilteredActiveWorks.first(where: { $0.workProject?.id == work.id }) {
             pinnedItem = item
         }
-        showToast("✍️ 已建立工作档案：\(title)")
+        if initialKind == .accepted {
+            triggerCelebrationBurst()
+            showToast("🎉 恭喜录用！已建立工作档案：\(title)")
+        } else {
+            showToast("✍️ 已建立工作档案：\(title)")
+        }
         Task { await scheduleSystemNotifications() }
         return work
     }
@@ -616,6 +639,9 @@ public final class CCFDataStore: ObservableObject {
         researchWorks[idx] = updated
         if let refreshedItem = unfilteredActiveWorks.first(where: { $0.workProject?.id == workID }) {
             pinnedItem = refreshedItem
+        }
+        if kind == .accepted {
+            triggerCelebrationBurst()
         }
         let toastMsg = kind == .accepted
             ? "🎉 恭喜录用！已记入《\(updated.title)》历程"

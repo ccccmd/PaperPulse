@@ -9,6 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -75,10 +76,29 @@ namespace PaperPulse.Windows
         private Border? _searchClearBtn;
         private ContentControl? _quickCommandHost;
         private ContentControl? _dynamicListAndSpineHost;
+        private ContentControl? _detailCardSlot;
         private TextBlock? _sprintCountdownLabel;
         private bool _suppressSearchEvent;
         private bool _isUpdatingFromSearchTyping;
         private string? _lastToastShown;
+
+        // 60fps Dynamic Motion, Live ECG Oscilloscope, Optical Spine Bead & Celebration Confetti State
+        private bool _renderLoopAttached;
+        private long _lastAmbientFrameTickMs;
+        private Canvas? _ecgCanvas;
+        private Border? _activeSidebarIsland;
+        private string? _lastChoreographedDetailItemId;
+        private Shapes.Ellipse? _spineBead;
+        private TranslateTransform? _spineBeadTranslate;
+        private double _currentSpineTrackHeight = 240.0;
+
+        private int _lastSeenCelebrationToken;
+        private DateTimeOffset? _activeCelebrationStartUtc;
+        private List<CelebrationParticleSeed> _activeCelebrationSeeds = new List<CelebrationParticleSeed>();
+
+        private int _lastSeenIgnitionToken;
+        private DateTimeOffset? _activeIgnitionStartUtc;
+        private bool _activeIgnitionIsAllClear;
 
         public MainWindow(PaperPulseStore store, PaperPulseDataService dataService, bool headlessMode = false)
         {
@@ -96,6 +116,8 @@ namespace PaperPulse.Windows
             PreviewMouseLeftButtonDown += OnWindowPreviewMouseLeftButtonDown;
             PreviewMouseMove += OnWindowPreviewMouseMove;
             PreviewMouseLeftButtonUp += OnWindowPreviewMouseLeftButtonUp;
+            MouseLeave += (_, _) => GlassTheme.UpdateCursorSpecularForAll(RootCanvas, null);
+            IsVisibleChanged += (_, _) => SyncMotionRenderSubscription();
             Activated += (_, _) => _win32?.SendToDesktopBottomIfPinned();
 
             SourceInitialized += (_, _) =>
@@ -120,11 +142,13 @@ namespace PaperPulse.Windows
                 if (!_headlessMode)
                 {
                     StartTimers();
+                    SyncMotionRenderSubscription();
                 }
             };
 
             Closed += (_, _) =>
             {
+                DetachMotionRenderLoop();
                 _clockTimer?.Stop();
                 _hoverGuardTimer?.Stop();
                 _win32?.Dispose();
@@ -137,6 +161,33 @@ namespace PaperPulse.Windows
                     UpdateLiveClockTextOnly();
                     return;
                 }
+                if (e.PropertyName == nameof(PaperPulseStore.CelebrationBurstToken))
+                {
+                    if (Store.CelebrationBurstToken > _lastSeenCelebrationToken)
+                    {
+                        _lastSeenCelebrationToken = Store.CelebrationBurstToken;
+                        StartCelebrationBurst(Store.CelebrationBurstToken);
+                    }
+                    return;
+                }
+                if (e.PropertyName == nameof(PaperPulseStore.SprintIgnitionToken))
+                {
+                    if (Store.SprintIgnitionToken > _lastSeenIgnitionToken)
+                    {
+                        _lastSeenIgnitionToken = Store.SprintIgnitionToken;
+                        StartSprintIgnitionSweep(Store.SprintIgnitionIsAllClear);
+                    }
+                    return;
+                }
+                if (e.PropertyName == nameof(PaperPulseStore.HoveredItem) ||
+                    e.PropertyName == nameof(PaperPulseStore.InspectedItem))
+                {
+                    if (Store.IsExpanded && !IsEdgeTucked && !Store.IsShowingAddRevision && !Store.IsShowingSettings && _detailCardSlot != null)
+                    {
+                        Dispatcher.InvokeAsync(UpdateInspectedDetailAndSpineSmoothly, DispatcherPriority.Render);
+                        return;
+                    }
+                }
                 if (e.PropertyName == nameof(PaperPulseStore.ToastMessage))
                 {
                     if (_lastToastShown != Store.ToastMessage)
@@ -147,7 +198,11 @@ namespace PaperPulse.Windows
                     return;
                 }
                 if (_isUpdatingFromSearchTyping) return;
-                Dispatcher.InvokeAsync(RebuildVisuals, DispatcherPriority.Render);
+                Dispatcher.InvokeAsync(() =>
+                {
+                    RebuildVisuals();
+                    SyncMotionRenderSubscription();
+                }, DispatcherPriority.Render);
             };
         }
 
@@ -168,6 +223,310 @@ namespace PaperPulse.Windows
             {
                 _sprintCountdownLabel.Text = DeadlineTimeEngine.FormatSprintPrecisionCountdown(target, Store.Now);
             }
+        }
+
+        // ====================================================================
+        // 60fps Power-Gated Motion Engine (0.0% CPU/GPU when hidden in Tray!)
+        // ====================================================================
+
+        private bool IsMotionEnabled =>
+            Store.Preferences.EnableDynamicEffects && (_headlessMode || SystemParameters.ClientAreaAnimation);
+
+        private void SyncMotionRenderSubscription()
+        {
+            var shouldAttach = !_headlessMode && IsVisible && IsMotionEnabled;
+            if (shouldAttach && !_renderLoopAttached)
+            {
+                CompositionTarget.Rendering += OnCompositionTargetRendering;
+                _renderLoopAttached = true;
+            }
+            else if (!shouldAttach && _renderLoopAttached)
+            {
+                DetachMotionRenderLoop();
+            }
+        }
+
+        private void DetachMotionRenderLoop()
+        {
+            if (_renderLoopAttached)
+            {
+                CompositionTarget.Rendering -= OnCompositionTargetRendering;
+                _renderLoopAttached = false;
+            }
+            GlassTheme.UpdateCursorSpecularForAll(RootCanvas, null);
+        }
+
+        private void StartCelebrationBurst(int burstToken)
+        {
+            if (!IsMotionEnabled) return;
+            _activeCelebrationSeeds = MotionEffectsMath.GenerateCelebrationSeeds(38, burstToken);
+            _activeCelebrationStartUtc = DateTimeOffset.UtcNow;
+            SyncMotionRenderSubscription();
+        }
+
+        private void StartSprintIgnitionSweep(bool isAllClear)
+        {
+            if (!IsMotionEnabled) return;
+            _activeIgnitionIsAllClear = isAllClear;
+            _activeIgnitionStartUtc = DateTimeOffset.UtcNow;
+            SyncMotionRenderSubscription();
+        }
+
+        private void OnCompositionTargetRendering(object? sender, EventArgs e)
+        {
+            if (!IsVisible || !IsMotionEnabled)
+            {
+                DetachMotionRenderLoop();
+                return;
+            }
+
+            var nowUtc = DateTimeOffset.UtcNow;
+            var hasBurst = _activeCelebrationStartUtc != null || _activeIgnitionStartUtc != null;
+            var tickMs = Environment.TickCount64;
+
+            // Throttle ambient ECG redraw to ~45fps when idle, full 60fps+ during bursts
+            if (!hasBurst && (tickMs - _lastAmbientFrameTickMs) < 22)
+            {
+                return;
+            }
+            _lastAmbientFrameTickMs = tickMs;
+
+            // 1. Live Cybernetic ECG Oscilloscope Sweep
+            if (_ecgCanvas != null && !IsEdgeTucked)
+            {
+                var cycle = MotionEffectsMath.EcgCycleDuration(
+                    Store.ActiveSprint != null,
+                    Store.UrgentBadgeCount > 0);
+                var phase = (nowUtc.ToUnixTimeMilliseconds() / 1000.0 / cycle) % 1.0;
+                DrawLiveEcgFrame(phase);
+            }
+
+            // 2. Sprint Ignition / 5-of-5 Checklist All-Clear 360-degree Rim Comet
+            if (_activeIgnitionStartUtc != null)
+            {
+                var ignElapsed = (nowUtc - _activeIgnitionStartUtc.Value).TotalSeconds;
+                if (ignElapsed >= 0 && ignElapsed <= MotionEffectsMath.IgnitionSweepDuration)
+                {
+                    GlassTheme.UpdateIgnitionSweepForAll(ignElapsed / MotionEffectsMath.IgnitionSweepDuration, _activeIgnitionIsAllClear);
+                }
+                else
+                {
+                    _activeIgnitionStartUtc = null;
+                    GlassTheme.UpdateIgnitionSweepForAll(null, false);
+                }
+            }
+
+            // 3. Paper Accepted 60fps Foil Confetti & Expanding Golden Shockwave
+            if (_activeCelebrationStartUtc != null)
+            {
+                var celElapsed = (nowUtc - _activeCelebrationStartUtc.Value).TotalSeconds;
+                if (celElapsed >= 0 && celElapsed <= MotionEffectsMath.CelebrationDuration)
+                {
+                    DrawCelebrationFrame(celElapsed);
+                }
+                else
+                {
+                    _activeCelebrationStartUtc = null;
+                    CelebrationCanvas.Children.Clear();
+                }
+            }
+        }
+
+        private void DrawLiveEcgFrame(double headPhase)
+        {
+            if (_ecgCanvas == null) return;
+            _ecgCanvas.Children.Clear();
+
+            var w = _ecgCanvas.Width > 0 ? _ecgCanvas.Width : 24.0;
+            var h = _ecgCanvas.Height > 0 ? _ecgCanvas.Height : 24.0;
+            const double padX = 2.6;
+            var midY = h * 0.56;
+            var amp = h * 0.36;
+            var usableW = Math.Max(4.0, w - padX * 2.0);
+            const int steps = 36;
+
+            var accentColor = Store.ActiveSprint != null
+                ? GlassTheme.LockAmberColor
+                : (Store.UrgentBadgeCount > 0 ? GlassTheme.UrgentCoralColor : GlassTheme.EmeraldColor);
+
+            // 1. Subtle baseline ECG trace
+            var baseLine = new Shapes.Polyline
+            {
+                Stroke = GlassTheme.AlphaBrush(accentColor, 0.26),
+                StrokeThickness = 1.1,
+                StrokeLineJoin = PenLineJoin.Round,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round
+            };
+            for (var i = 0; i <= steps; i++)
+            {
+                var u = (double)i / steps;
+                baseLine.Points.Add(new Point(padX + u * usableW, midY + MotionEffectsMath.EcgNormalizedY(u) * amp));
+            }
+            _ecgCanvas.Children.Add(baseLine);
+
+            // 2. Traveling glowing phosphor trail
+            for (var i = 0; i < steps; i++)
+            {
+                var u0 = (double)i / steps;
+                var u1 = (double)(i + 1) / steps;
+                var intensity = MotionEffectsMath.EcgPhosphorIntensity((u0 + u1) * 0.5, headPhase, 0.46);
+                if (intensity <= 0.03) continue;
+
+                var x0 = padX + u0 * usableW;
+                var y0 = midY + MotionEffectsMath.EcgNormalizedY(u0) * amp;
+                var x1 = padX + u1 * usableW;
+                var y1 = midY + MotionEffectsMath.EcgNormalizedY(u1) * amp;
+
+                _ecgCanvas.Children.Add(new Shapes.Line
+                {
+                    X1 = x0, Y1 = y0, X2 = x1, Y2 = y1,
+                    Stroke = GlassTheme.AlphaBrush(accentColor, 0.42 * intensity),
+                    StrokeThickness = 3.0,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round
+                });
+
+                _ecgCanvas.Children.Add(new Shapes.Line
+                {
+                    X1 = x0, Y1 = y0, X2 = x1, Y2 = y1,
+                    Stroke = intensity > 0.72 ? GlassTheme.WhiteAlpha(0.95) : GlassTheme.AlphaBrush(accentColor, 0.95 * intensity),
+                    StrokeThickness = 1.55,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round
+                });
+            }
+
+            // 3. Leading white-hot phosphor spark dot
+            var hx = padX + headPhase * usableW;
+            var hy = midY + MotionEffectsMath.EcgNormalizedY(headPhase) * amp;
+            var halo = new Shapes.Ellipse
+            {
+                Width = 6.8,
+                Height = 6.8,
+                Fill = GlassTheme.AlphaBrush(accentColor, 0.48)
+            };
+            Canvas.SetLeft(halo, hx - 3.4);
+            Canvas.SetTop(halo, hy - 3.4);
+            _ecgCanvas.Children.Add(halo);
+
+            var core = new Shapes.Ellipse
+            {
+                Width = 2.8,
+                Height = 2.8,
+                Fill = Brushes.White
+            };
+            Canvas.SetLeft(core, hx - 1.4);
+            Canvas.SetTop(core, hy - 1.4);
+            _ecgCanvas.Children.Add(core);
+        }
+
+        private void DrawCelebrationFrame(double elapsed)
+        {
+            CelebrationCanvas.Children.Clear();
+            var cw = RootCanvas.ActualWidth > 10 ? RootCanvas.ActualWidth : CanvasWidth;
+            var ch = RootCanvas.ActualHeight > 10 ? RootCanvas.ActualHeight : CanvasHeight;
+
+            // 1. Expanding golden-emerald celebration shockwave halo (0 .. 0.55s)
+            if (elapsed < 0.55)
+            {
+                var rp = elapsed / 0.55;
+                var easedR = MotionEffectsMath.EaseOutExpo(rp);
+                var radius = 24.0 + easedR * 145.0;
+                var cx = cw * 0.48;
+                var cy = ch * 0.36;
+                var ring = new Shapes.Ellipse
+                {
+                    Width = radius * 2.0,
+                    Height = radius * 2.0,
+                    Stroke = GlassTheme.AlphaBrush(GlassTheme.RankAGoldColor, (1.0 - rp) * 0.48),
+                    StrokeThickness = 2.2 * (1.0 - rp * 0.6)
+                };
+                Canvas.SetLeft(ring, cx - radius);
+                Canvas.SetTop(ring, cy - radius);
+                CelebrationCanvas.Children.Add(ring);
+            }
+
+            // 2. 38 3D-tumbling metallic foil ribbons & glowing spark orbs
+            foreach (var seed in _activeCelebrationSeeds)
+            {
+                if (!MotionEffectsMath.TryEvaluateParticle(seed, elapsed, cw, ch, out var frame) || frame.Opacity <= 0.01)
+                {
+                    continue;
+                }
+
+                var baseColor = seed.ColorKind switch
+                {
+                    0 => GlassTheme.EmeraldColor,
+                    1 => GlassTheme.RankAGoldColor,
+                    2 => GlassTheme.RankCCyanColor,
+                    _ => Colors.White
+                };
+
+                FrameworkElement particleEl;
+                if (seed.IsSparkCircle)
+                {
+                    var g = new Grid { Width = seed.Width + 3.6, Height = seed.Height + 3.6 };
+                    g.Children.Add(new Shapes.Ellipse
+                    {
+                        Fill = GlassTheme.AlphaBrush(baseColor, frame.Opacity * 0.40)
+                    });
+                    g.Children.Add(new Shapes.Ellipse
+                    {
+                        Width = seed.Width,
+                        Height = seed.Height,
+                        Fill = GlassTheme.WhiteAlpha(frame.Opacity * 0.95),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    particleEl = g;
+                }
+                else
+                {
+                    var tg = new TransformGroup();
+                    tg.Children.Add(new ScaleTransform(frame.TumbleScaleX, 1.0));
+                    tg.Children.Add(new RotateTransform(frame.RotationDegrees));
+
+                    particleEl = new Border
+                    {
+                        Width = seed.Width,
+                        Height = seed.Height,
+                        CornerRadius = new CornerRadius(1.4),
+                        Background = GlassTheme.AlphaBrush(baseColor, frame.Opacity * 0.94),
+                        RenderTransformOrigin = new Point(0.5, 0.5),
+                        RenderTransform = tg
+                    };
+                }
+
+                Canvas.SetLeft(particleEl, frame.X - seed.Width * 0.5);
+                Canvas.SetTop(particleEl, frame.Y - seed.Height * 0.5);
+                CelebrationCanvas.Children.Add(particleEl);
+            }
+        }
+
+        private void AnimateWindowLeftSmoothly(double targetLeft)
+        {
+            BeginAnimation(LeftProperty, null);
+            if (_headlessMode || !IsMotionEnabled || !IsVisible)
+            {
+                Left = targetLeft;
+                return;
+            }
+            var startLeft = Left;
+            Left = targetLeft;
+            if (Math.Abs(targetLeft - startLeft) < 1.0) return;
+
+            var anim = new DoubleAnimation(startLeft, targetLeft, TimeSpan.FromMilliseconds(210))
+            {
+                EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.Stop
+            };
+            anim.Completed += (_, _) =>
+            {
+                BeginAnimation(LeftProperty, null);
+                Left = targetLeft;
+            };
+            BeginAnimation(LeftProperty, anim);
         }
 
         // ====================================================================
@@ -303,22 +662,33 @@ namespace PaperPulse.Windows
 
             IsEdgeTucked = tuckImmediately && side != EdgeDockSide.None;
             _magneticSnapPreview = EdgeDockSide.None;
-            ApplyDockedEdgeCoordinates(work, side, IsEdgeTucked);
+            ApplyDockedEdgeCoordinates(work, side, IsEdgeTucked, animate: !_headlessMode);
             RebuildVisuals();
             SaveWindowPlacement();
         }
 
-        private void ApplyDockedEdgeCoordinates(Rect work, EdgeDockSide side, bool tucked)
+        private void ApplyDockedEdgeCoordinates(Rect work, EdgeDockSide side, bool tucked, bool animate = false)
         {
+            double targetLeft = Left;
             if (side == EdgeDockSide.Left)
             {
                 FlipDetailToLeft = false;
-                Left = work.Left - HorizontalPad + (tucked ? 0.0 : 4.0);
+                targetLeft = work.Left - HorizontalPad + (tucked ? 0.0 : 4.0);
             }
             else if (side == EdgeDockSide.Right)
             {
                 FlipDetailToLeft = true;
-                Left = work.Right - CanvasWidth + HorizontalPad - (tucked ? 0.0 : 4.0);
+                targetLeft = work.Right - CanvasWidth + HorizontalPad - (tucked ? 0.0 : 4.0);
+            }
+
+            if (animate)
+            {
+                AnimateWindowLeftSmoothly(targetLeft);
+            }
+            else
+            {
+                BeginAnimation(LeftProperty, null);
+                Left = targetLeft;
             }
             Top = Math.Clamp(Top, work.Top - VerticalPad + 6, work.Bottom - 160);
         }
@@ -340,7 +710,7 @@ namespace PaperPulse.Windows
                 Store.HoveredItem = null;
                 Store.PinnedItem = null;
             }
-            ApplyDockedEdgeCoordinates(QueryCurrentWorkArea(), Store.Preferences.EdgeDockSide, IsEdgeTucked);
+            ApplyDockedEdgeCoordinates(QueryCurrentWorkArea(), Store.Preferences.EdgeDockSide, IsEdgeTucked, animate: !_headlessMode);
             RebuildVisuals();
             SaveWindowPlacement();
         }
@@ -491,6 +861,7 @@ namespace PaperPulse.Windows
             if (IsEdgeTucked) return;
             if (IsInteractiveElement(e.OriginalSource as DependencyObject)) return;
 
+            BeginAnimation(LeftProperty, null);
             _isDragging = true;
             var screenPt = PointToScreen(e.GetPosition(this));
             var dpiX = 1.0;
@@ -509,6 +880,11 @@ namespace PaperPulse.Windows
 
         private void OnWindowPreviewMouseMove(object sender, MouseEventArgs e)
         {
+            if (IsMotionEnabled && !IsEdgeTucked)
+            {
+                GlassTheme.UpdateCursorSpecularForAll(RootCanvas, e.GetPosition(RootCanvas));
+            }
+
             if (!_isDragging) return;
             if (e.LeftButton != MouseButtonState.Pressed)
             {
@@ -740,8 +1116,14 @@ namespace PaperPulse.Windows
             }
             _wasShowingAddRevision = Store.IsShowingAddRevision;
 
+            GlassTheme.ClearTrackedIslands();
             IslandHost.Children.Clear();
             _sprintCountdownLabel = null;
+            _ecgCanvas = null;
+            _detailCardSlot = null;
+            _activeSidebarIsland = null;
+            _spineBead = null;
+            _spineBeadTranslate = null;
 
             if (IsEdgeTucked)
             {
@@ -1023,6 +1405,28 @@ namespace PaperPulse.Windows
             var arcPath = CreateCircularProgressArc(19.0, progress, ringBrush, 3.1);
             ringGrid.Children.Add(arcPath);
 
+            // Glowing Orbital Tip Spark at Progress Leading Edge
+            var clampedProg = Math.Clamp(progress, 0.03, 0.999);
+            var tipAngle = clampedProg * 2.0 * Math.PI - Math.PI * 0.5;
+            var tipCanvas = new Canvas { Width = 40, Height = 40, IsHitTestVisible = false };
+            var tipOrb = new Shapes.Ellipse
+            {
+                Width = 5.0,
+                Height = 5.0,
+                Fill = Brushes.White,
+                Effect = new DropShadowEffect
+                {
+                    Color = ringColor,
+                    BlurRadius = 6,
+                    ShadowDepth = 0,
+                    Opacity = 0.95
+                }
+            };
+            Canvas.SetLeft(tipOrb, 20.0 + 19.0 * Math.Cos(tipAngle) - 2.5);
+            Canvas.SetTop(tipOrb, 20.0 + 19.0 * Math.Sin(tipAngle) - 2.5);
+            tipCanvas.Children.Add(tipOrb);
+            ringGrid.Children.Add(tipCanvas);
+
             ringGrid.Children.Add(new TextBlock
             {
                 Text = microText,
@@ -1199,6 +1603,7 @@ namespace PaperPulse.Windows
                 });
             }
 
+            var scale = new ScaleTransform(1.0, 1.0);
             var b = new Border
             {
                 Width = 38,
@@ -1208,18 +1613,25 @@ namespace PaperPulse.Windows
                 BorderBrush = active ? GlassTheme.AlphaBrush(GlassTheme.EmeraldColor, 0.42) : Brushes.Transparent,
                 BorderThickness = new Thickness(0.85),
                 HorizontalAlignment = HorizontalAlignment.Center,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = scale,
                 Cursor = Cursors.Hand,
                 Tag = "Interactive",
                 ToolTip = tooltip,
                 Child = grid
             };
+            var quartOut = new QuarticEase { EasingMode = EasingMode.EaseOut };
             b.MouseEnter += (_, _) =>
             {
-                if (!active) b.Background = GlassTheme.WhiteAlpha(0.08);
+                if (!active) b.Background = GlassTheme.WhiteAlpha(0.09);
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.08, TimeSpan.FromMilliseconds(140)) { EasingFunction = quartOut });
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.08, TimeSpan.FromMilliseconds(140)) { EasingFunction = quartOut });
             };
             b.MouseLeave += (_, _) =>
             {
                 if (!active) b.Background = Brushes.Transparent;
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = quartOut });
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = quartOut });
             };
             b.MouseLeftButtonUp += (_, e) =>
             {
@@ -1242,11 +1654,40 @@ namespace PaperPulse.Windows
             };
 
             var sidebarIsland = BuildExpandedSidebarIsland();
+            _activeSidebarIsland = sidebarIsland;
 
-            FrameworkElement? detailCard = null;
+            _detailCardSlot = new ContentControl
+            {
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = FlipDetailToLeft ? new Thickness(0, 8, DetailGap, 0) : new Thickness(DetailGap, 8, 0, 0)
+            };
+            PopulateDetailCardSlot(allowChoreography: !_headlessMode);
+
+            if (FlipDetailToLeft)
+            {
+                row.Children.Add(_detailCardSlot);
+                row.Children.Add(sidebarIsland);
+            }
+            else
+            {
+                row.Children.Add(sidebarIsland);
+                row.Children.Add(_detailCardSlot);
+            }
+
+            return row;
+        }
+
+        private void PopulateDetailCardSlot(bool allowChoreography)
+        {
+            if (_detailCardSlot == null) return;
+            GlassTheme.ActiveIslands.RemoveAll(o => o.RootIsland != _activeSidebarIsland);
+
             if (Store.InspectedItem is { } inspected && !Store.IsShowingAddRevision && !Store.IsShowingSettings)
             {
-                detailCard = DetailAndShareCardBuilder.BuildFloatingDetailCard(
+                var shouldAnimate = allowChoreography && IsMotionEnabled && _lastChoreographedDetailItemId != inspected.Id;
+                _lastChoreographedDetailItemId = inspected.Id;
+
+                var detailCard = DetailAndShareCardBuilder.BuildFloatingDetailCard(
                     inspected,
                     Store,
                     _hoveredChartYear,
@@ -1255,34 +1696,70 @@ namespace PaperPulse.Windows
                         if (_hoveredChartYear != yr)
                         {
                             _hoveredChartYear = yr;
-                            RebuildVisuals();
+                            PopulateDetailCardSlot(allowChoreography: false);
                         }
                     },
                     RebuildVisuals,
-                    (t, b) => _win32?.ShowBalloonNotification(t, b));
+                    (t, b) => _win32?.ShowBalloonNotification(t, b),
+                    isStaticShareRender: false,
+                    animateEntrance: shouldAnimate,
+                    flipDetailToLeft: FlipDetailToLeft);
                 detailCard.VerticalAlignment = VerticalAlignment.Top;
-            }
-
-            if (FlipDetailToLeft)
-            {
-                if (detailCard != null)
-                {
-                    detailCard.Margin = new Thickness(0, 8, DetailGap, 0);
-                    row.Children.Add(detailCard);
-                }
-                row.Children.Add(sidebarIsland);
+                _detailCardSlot.Content = detailCard;
+                _detailCardSlot.Visibility = Visibility.Visible;
             }
             else
             {
-                row.Children.Add(sidebarIsland);
-                if (detailCard != null)
+                _lastChoreographedDetailItemId = null;
+                _detailCardSlot.Content = null;
+                _detailCardSlot.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void UpdateInspectedDetailAndSpineSmoothly()
+        {
+            PopulateDetailCardSlot(allowChoreography: !_headlessMode);
+
+            // Smoothly glide the Temporal Horizon Optical Spine caliper bead along logarithmic axis
+            if (_spineBead != null && _spineBeadTranslate != null)
+            {
+                if (Store.InspectedItem?.TargetDate is { } target)
                 {
-                    detailCard.Margin = new Thickness(DetailGap, 8, 0, 0);
-                    row.Children.Add(detailCard);
+                    var remDays = Math.Clamp((target - Store.Now).TotalDays, 0.0, 180.0);
+                    var norm = Math.Log(remDays + 1.0) / Math.Log(181.0);
+                    var beadY = 10.0 + norm * (_currentSpineTrackHeight - 14.0) - 2.0;
+                    var urgent = remDays <= 7.0;
+
+                    _spineBead.Fill = urgent ? GlassTheme.UrgentCoralBrush : GlassTheme.EmeraldBrush;
+                    _spineBead.Effect = new DropShadowEffect
+                    {
+                        Color = urgent ? GlassTheme.UrgentCoralColor : GlassTheme.EmeraldColor,
+                        BlurRadius = 6,
+                        ShadowDepth = 0,
+                        Opacity = 0.88
+                    };
+                    _spineBead.Opacity = 1.0;
+
+                    if (IsMotionEnabled && !_headlessMode)
+                    {
+                        _spineBeadTranslate.BeginAnimation(
+                            TranslateTransform.YProperty,
+                            new DoubleAnimation(beadY, TimeSpan.FromMilliseconds(210))
+                            {
+                                EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut }
+                            });
+                    }
+                    else
+                    {
+                        _spineBeadTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+                        _spineBeadTranslate.Y = beadY;
+                    }
+                }
+                else
+                {
+                    _spineBead.Opacity = 0.0;
                 }
             }
-
-            return row;
         }
 
         private Border BuildExpandedSidebarIsland()
@@ -1305,6 +1782,7 @@ namespace PaperPulse.Windows
                     },
                     (t, b) => _win32?.ShowBalloonNotification(t, b),
                     ExportWatchlistIcs,
+                    () => StartSprintIgnitionSweep(isAllClear: false),
                     RebuildVisuals);
             }
             else
@@ -1417,41 +1895,39 @@ namespace PaperPulse.Windows
         {
             var bar = new DockPanel { LastChildFill = false };
 
-            // Left Brand Identity: Custom Emerald ECG Pulse Badge + PaperPulse Title
+            // Left Brand Identity: Live Cybernetic ECG Oscilloscope Badge + PaperPulse Title
             var brandRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
-            var pulseCanvas = new Canvas { Width = 22, Height = 16 };
-            var ecg = new Shapes.Polyline
-            {
-                Stroke = GlassTheme.EmeraldBrush,
-                StrokeThickness = 1.9,
-                StrokeLineJoin = PenLineJoin.Round,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                Points = new PointCollection
-                {
-                    new Point(1, 9),
-                    new Point(5, 9),
-                    new Point(7.5, 13),
-                    new Point(10.5, 2),
-                    new Point(13.5, 14),
-                    new Point(16, 7),
-                    new Point(18, 9),
-                    new Point(21, 9)
-                }
-            };
-            pulseCanvas.Children.Add(ecg);
+            var ecgAccent = Store.ActiveSprint != null
+                ? GlassTheme.LockAmberColor
+                : (Store.UrgentBadgeCount > 0 ? GlassTheme.UrgentCoralColor : GlassTheme.EmeraldColor);
+
+            _ecgCanvas = new Canvas { Width = 26, Height = 26, ClipToBounds = true };
+            DrawLiveEcgFrame(0.56);
+
+            var lensGrad = new LinearGradientBrush(
+                Color.FromRgb(12, 26, 18),
+                Color.FromRgb(7, 12, 14),
+                45);
+            lensGrad.Freeze();
 
             brandRow.Children.Add(new Border
             {
                 Width = 28,
                 Height = 28,
                 CornerRadius = new CornerRadius(9),
-                Background = GlassTheme.AlphaBrush(GlassTheme.EmeraldColor, 0.14),
-                BorderBrush = GlassTheme.AlphaBrush(GlassTheme.EmeraldColor, 0.42),
-                BorderThickness = new Thickness(0.85),
+                Background = lensGrad,
+                BorderBrush = GlassTheme.AlphaBrush(ecgAccent, 0.54),
+                BorderThickness = new Thickness(0.9),
                 Margin = new Thickness(0, 0, 8, 0),
-                Child = pulseCanvas
+                Effect = new DropShadowEffect
+                {
+                    Color = ecgAccent,
+                    BlurRadius = 6,
+                    ShadowDepth = 0,
+                    Opacity = 0.28
+                },
+                Child = _ecgCanvas
             });
 
             var titleCol = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Center };
@@ -2108,6 +2584,34 @@ namespace PaperPulse.Windows
             pdfRow.Children.Add(pdfLink);
             stack.Children.Add(pdfRow);
 
+            // Row 2b: Smooth Pre-Flight Readiness Progress Bar
+            var allDone = sprint.CompletedCount == sprint.Checklist.Count;
+            var ratio = (double)sprint.CompletedCount / Math.Max(1, sprint.Checklist.Count);
+            var progTrack = new Grid
+            {
+                Height = 3.5,
+                Margin = new Thickness(0, 1, 0, 5)
+            };
+            progTrack.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(1.75),
+                Background = GlassTheme.WhiteAlpha(0.10)
+            });
+            var progFillGrad = new LinearGradientBrush(
+                allDone ? GlassTheme.EmeraldColor : GlassTheme.LockAmberColor,
+                allDone ? Colors.White : GlassTheme.EmeraldColor,
+                0.0);
+            progFillGrad.Freeze();
+            var progFillScale = new ScaleTransform(Math.Max(0.04, ratio), 1.0);
+            progTrack.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(1.75),
+                Background = progFillGrad,
+                RenderTransformOrigin = new Point(0.0, 0.5),
+                RenderTransform = progFillScale
+            });
+            stack.Children.Add(progTrack);
+
             // Row 3: Pre-Flight Checklist Items
             foreach (var chk in sprint.Checklist)
             {
@@ -2309,29 +2813,37 @@ namespace PaperPulse.Windows
                     canvas.Children.Add(lbl);
                 }
 
-                // Active caliper bead for currently hovered/pinned item
+                // Active sliding caliper bead for currently hovered/pinned item
+                _currentSpineTrackHeight = h;
+                _spineBeadTranslate = new TranslateTransform(0, 10);
+                _spineBead = new Shapes.Ellipse
+                {
+                    Width = 8,
+                    Height = 8,
+                    Fill = GlassTheme.EmeraldBrush,
+                    Opacity = 0.0,
+                    RenderTransform = _spineBeadTranslate
+                };
+                Canvas.SetLeft(_spineBead, 4);
+                Canvas.SetTop(_spineBead, 0);
+                canvas.Children.Add(_spineBead);
+
                 if (Store.InspectedItem?.TargetDate is { } target)
                 {
                     var remDays = Math.Clamp((target - Store.Now).TotalDays, 0.0, 180.0);
                     var norm = Math.Log(remDays + 1.0) / Math.Log(181.0);
-                    var beadY = 10.0 + norm * (h - 14.0);
+                    var beadY = 10.0 + norm * (h - 14.0) - 2.0;
                     var urgent = remDays <= 7.0;
-                    var bead = new Shapes.Ellipse
+                    _spineBead.Fill = urgent ? GlassTheme.UrgentCoralBrush : GlassTheme.EmeraldBrush;
+                    _spineBead.Effect = new DropShadowEffect
                     {
-                        Width = 8,
-                        Height = 8,
-                        Fill = urgent ? GlassTheme.UrgentCoralBrush : GlassTheme.EmeraldBrush,
-                        Effect = new DropShadowEffect
-                        {
-                            Color = urgent ? GlassTheme.UrgentCoralColor : GlassTheme.EmeraldColor,
-                            BlurRadius = 6,
-                            ShadowDepth = 0,
-                            Opacity = 0.85
-                        }
+                        Color = urgent ? GlassTheme.UrgentCoralColor : GlassTheme.EmeraldColor,
+                        BlurRadius = 6,
+                        ShadowDepth = 0,
+                        Opacity = 0.88
                     };
-                    Canvas.SetLeft(bead, 4);
-                    Canvas.SetTop(bead, beadY - 2);
-                    canvas.Children.Add(bead);
+                    _spineBeadTranslate.Y = beadY;
+                    _spineBead.Opacity = 1.0;
                 }
             };
 
@@ -2713,6 +3225,7 @@ namespace PaperPulse.Windows
             Grid.SetColumn(rightStack, 1);
             grid.Children.Add(rightStack);
 
+            var rowSlide = new TranslateTransform(0, 0);
             var rowBorder = new Border
             {
                 CornerRadius = new CornerRadius(10),
@@ -2725,17 +3238,42 @@ namespace PaperPulse.Windows
                 BorderThickness = new Thickness(0.85),
                 Padding = new Thickness(8, 5.5, 8, 5.5),
                 Margin = new Thickness(0, 3.5, 0, 0),
+                RenderTransform = rowSlide,
                 Cursor = Cursors.Hand,
                 Tag = "Interactive",
                 Child = grid
             };
 
+            var rowEase = new QuarticEase { EasingMode = EasingMode.EaseOut };
             rowBorder.MouseEnter += (_, _) =>
             {
+                if (Store.PinnedItem?.Id != item.Id)
+                {
+                    rowBorder.Background = GlassTheme.WhiteAlpha(0.11);
+                    rowBorder.BorderBrush = GlassTheme.AlphaBrush(GlassTheme.EmeraldColor, 0.34);
+                }
+                if (IsMotionEnabled && !_headlessMode)
+                {
+                    rowSlide.BeginAnimation(TranslateTransform.XProperty,
+                        new DoubleAnimation(2.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = rowEase });
+                }
                 if (Store.PinnedItem == null && Store.HoveredItem?.Id != item.Id)
                 {
                     _hoveredChartYear = null;
                     Store.HoveredItem = item;
+                }
+            };
+            rowBorder.MouseLeave += (_, _) =>
+            {
+                if (Store.PinnedItem?.Id != item.Id)
+                {
+                    rowBorder.Background = GlassTheme.WhiteAlpha(0.035);
+                    rowBorder.BorderBrush = GlassTheme.WhiteAlpha(0.06);
+                }
+                if (IsMotionEnabled && !_headlessMode)
+                {
+                    rowSlide.BeginAnimation(TranslateTransform.XProperty,
+                        new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = rowEase });
                 }
             };
             rowBorder.MouseLeftButtonUp += (_, e) =>
@@ -2956,7 +3494,32 @@ namespace PaperPulse.Windows
                     SaveBitmapPng(shareBmp, Path.Combine(outDir, "win_4_share_card.png"));
                 }
 
-                Console.WriteLine($"PASS Rendered 4 Windows 2x Retina snapshots into {outDir}");
+                // 5. Accepted Celebration Foil Confetti + Cursor Specular Rim + Live ECG Phosphor Sweep Snapshot
+                store.AppendJourneyEvent(
+                    w.Id,
+                    SubmissionEventKind.Accepted,
+                    DateTimeOffset.Now,
+                    "TPAMI",
+                    CCFDomain.AI,
+                    CCFRank.A,
+                    "TPAMI-2026-11",
+                    "Accept",
+                    "二审全票通过正式录用！",
+                    null);
+                store.PinnedItem = store.PersonalRevisionItems.FirstOrDefault();
+                win.RebuildVisuals();
+                win.DrawLiveEcgFrame(0.46);
+                win._activeCelebrationSeeds = MotionEffectsMath.GenerateCelebrationSeeds(38, 7);
+                canvasRoot.Measure(new Size(700, 700));
+                canvasRoot.Arrange(new Rect(0, 0, 700, 700));
+                canvasRoot.UpdateLayout();
+                GlassTheme.UpdateCursorSpecularForAll(canvasRoot, new Point(348, 138));
+                win.DrawCelebrationFrame(0.36);
+                SaveElementSnapshot(canvasRoot, 700, 700, Path.Combine(outDir, "win_5_pulse_and_celebration.png"));
+                win.CelebrationCanvas.Children.Clear();
+                GlassTheme.UpdateCursorSpecularForAll(canvasRoot, null);
+
+                Console.WriteLine($"PASS Rendered 5 Windows 2x Retina snapshots into {outDir}");
                 return 0;
             }
             finally

@@ -392,6 +392,26 @@ namespace PaperPulse.Tests
                 store.ToggleWorkArchived(work.Id);
                 Expect(store.PersonalRevisionItems.Count == 1 && store.ArchivedWorkItems.Count == 0,
                     "Restored work must return cleanly to PersonalRevisionItems");
+
+                // 3. Cross-Platform Motion Physics, ECG Oscilloscope Curve & Celebration Confetti Verification
+                Expect(store.CelebrationBurstToken >= 1,
+                    "Recording Accepted milestone must automatically increment CelebrationBurstToken");
+
+                var rPeak = MotionEffectsMath.EcgNormalizedY(0.43);
+                var baseline = Math.Abs(MotionEffectsMath.EcgNormalizedY(0.02));
+                Expect(rPeak < -0.90 && baseline < 0.02,
+                    $"ECG waveform must produce sharp R-wave spike ({rPeak:F2}) over calm baseline");
+
+                var headGlow = MotionEffectsMath.EcgPhosphorIntensity(0.49, 0.50);
+                var farTrail = MotionEffectsMath.EcgPhosphorIntensity(0.90, 0.50);
+                Expect(headGlow > 0.90 && farTrail == 0.0,
+                    "ECG phosphor trail must decay behind head with zero wrap-ahead leakage");
+
+                var seeds = MotionEffectsMath.GenerateCelebrationSeeds(38, 3);
+                var hasMid = MotionEffectsMath.TryEvaluateParticle(seeds[0], 0.35, 700, 700, out var midFrame);
+                var hasExpired = MotionEffectsMath.TryEvaluateParticle(seeds[0], 1.60, 700, 700, out _);
+                Expect(seeds.Count == 38 && hasMid && midFrame.Opacity > 0.7 && !hasExpired,
+                    "Celebration foil confetti must generate 38 deterministic 3D particles and self-terminate cleanly");
             }
             finally
             {

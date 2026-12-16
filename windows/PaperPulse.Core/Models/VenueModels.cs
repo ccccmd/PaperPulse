@@ -244,6 +244,7 @@ namespace PaperPulse.Core.Models
         public double GlassDarkness { get; set; } = 0.46;
         public List<int> ReminderLeadDays { get; set; } = new List<int> { 14, 7, 3, 1 };
         public bool NotifyAllWatchedAndRevisions { get; set; } = true;
+        public bool EnableDynamicEffects { get; set; } = true;
     }
 
     public sealed class LifecycleStagePoint

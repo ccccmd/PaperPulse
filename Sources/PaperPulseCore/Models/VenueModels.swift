@@ -294,6 +294,7 @@ public struct UserPreferences: Codable, Equatable, Sendable {
     public var glassDarkness: Double
     public var reminderLeadDays: [Int]
     public var notifyAllWatchedAndRevisions: Bool
+    public var enableDynamicEffects: Bool
     public var hasMigratedNeutralWatchlist: Bool
 
     public init(
@@ -307,6 +308,7 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         glassDarkness: Double = 0.42,
         reminderLeadDays: [Int] = [14, 7, 3, 1],
         notifyAllWatchedAndRevisions: Bool = true,
+        enableDynamicEffects: Bool = true,
         hasMigratedNeutralWatchlist: Bool = true
     ) {
         self.enabledDomains = enabledDomains
@@ -319,6 +321,7 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         self.glassDarkness = glassDarkness
         self.reminderLeadDays = reminderLeadDays
         self.notifyAllWatchedAndRevisions = notifyAllWatchedAndRevisions
+        self.enableDynamicEffects = enableDynamicEffects
         self.hasMigratedNeutralWatchlist = hasMigratedNeutralWatchlist
     }
 
@@ -341,6 +344,7 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         glassDarkness = try c.decodeIfPresent(Double.self, forKey: .glassDarkness) ?? 0.42
         reminderLeadDays = try c.decodeIfPresent([Int].self, forKey: .reminderLeadDays) ?? [14, 7, 3, 1]
         notifyAllWatchedAndRevisions = try c.decodeIfPresent(Bool.self, forKey: .notifyAllWatchedAndRevisions) ?? true
+        enableDynamicEffects = try c.decodeIfPresent(Bool.self, forKey: .enableDynamicEffects) ?? true
     }
 }
 

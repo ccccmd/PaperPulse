@@ -18,5 +18,8 @@
         <Grid x:Name="IslandHost"
               Margin="16,16,16,16"
               Background="Transparent" />
+        <Canvas x:Name="CelebrationCanvas"
+                IsHitTestVisible="False"
+                ClipToBounds="False" />
     </Grid>
 </Window>

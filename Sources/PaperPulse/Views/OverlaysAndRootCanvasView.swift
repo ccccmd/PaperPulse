@@ -42,6 +42,19 @@ public struct RootDesktopGlassCanvasView: View {
                 .padding(.horizontal, 12)
                 .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: interactionState.flipDetailToLeft ? .topTrailing : .topLeading)))
             }
+
+            CelebrationConfettiCanvasView(interactionState: interactionState)
+        }
+        .environment(\.panelInteractionState, interactionState)
+        .onChange(of: store.celebrationBurstToken) { _, token in
+            if token > 0 {
+                interactionState.triggerCelebration(burstToken: token)
+            }
+        }
+        .onChange(of: store.sprintIgnitionToken) { _, token in
+            if token > 0 {
+                interactionState.triggerSprintIgnition(isAllClear: store.sprintIgnitionIsAllClear)
+            }
         }
         .frame(
             width: FloatingGlassPanel.canvasSize.width,
@@ -605,6 +618,7 @@ public struct SettingsOverlayView: View {
                     edgeSnapAndAutoHideSection
                     pinModeSection
                     glassOpacitySection
+                    dynamicEffectsSection
                     notificationToggleSection
                     reminderSettingsSection
                 }
@@ -758,6 +772,71 @@ public struct SettingsOverlayView: View {
         }
     }
 
+    private var dynamicEffectsSection: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Toggle(isOn: $store.preferences.enableDynamicEffects) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("开启灵动脉搏与光学追光动效")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(GlassTheme.textPrimary)
+                    Text("含实时心电脉冲、光标追随玻璃折射、数字翻牌与录用流光礼花（后台隐藏时自动 0 功耗休眠）")
+                        .font(.system(size: 10))
+                        .foregroundStyle(GlassTheme.textMuted)
+                }
+            }
+            .toggleStyle(.switch)
+            .tint(GlassTheme.emerald)
+
+            if store.preferences.enableDynamicEffects {
+                HStack(spacing: 6) {
+                    Button {
+                        store.triggerCelebrationBurst()
+                        store.showToast("🎉 录用流光礼花预览 · 祝 Paper 篇篇命中！")
+                    } label: {
+                        Label("预览录用流光礼花", systemImage: "sparkles")
+                            .font(.system(size: 10.8, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(GlassTheme.rankAGold)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(GlassTheme.rankAGold.opacity(0.14))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(GlassTheme.rankAGold.opacity(0.38), lineWidth: 0.8)
+                                    )
+                            )
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        interactionState.triggerSprintIgnition(isAllClear: false)
+                        store.showToast("🔥 冲刺舱充能扫光预览")
+                    } label: {
+                        Label("预览冲刺点火扫光", systemImage: "flame.fill")
+                            .font(.system(size: 10.8, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(GlassTheme.lockAmber)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(GlassTheme.lockAmber.opacity(0.13))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(GlassTheme.lockAmber.opacity(0.36), lineWidth: 0.8)
+                                    )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
     private var notificationToggleSection: some View {
         Toggle(isOn: $store.preferences.notifyAllWatchedAndRevisions) {
             VStack(alignment: .leading, spacing: 1) {
@@ -907,13 +986,16 @@ public struct EdgePeekHandleView: View {
                     Capsule(style: .continuous)
                         .fill(
                             LinearGradient(
-                                colors: [GlassTheme.emerald, GlassTheme.emeraldDeep],
+                                colors: anticipating
+                                    ? [Color.white.opacity(0.95), GlassTheme.emerald, GlassTheme.emeraldDeep]
+                                    : [GlassTheme.emerald, GlassTheme.emeraldDeep],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
                         )
-                        .frame(width: anticipating ? 4.5 : 3.5, height: anticipating ? 56 : 46)
-                        .shadow(color: GlassTheme.emerald.opacity(anticipating ? 0.75 : 0.25), radius: 5)
+                        .frame(width: anticipating ? 4.5 : 3.5, height: anticipating ? 58 : 46)
+                        .shadow(color: GlassTheme.emerald.opacity(anticipating ? 0.85 : 0.25), radius: anticipating ? 7 : 4)
+                        .animation(GlassTheme.quintOutAnimation, value: anticipating)
 
                     Image(systemName: onRight ? "chevron.left" : "chevron.right")
                         .font(.system(size: 9.5, weight: .bold))

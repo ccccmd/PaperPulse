@@ -176,6 +176,7 @@ public struct GlassIslandContainer<Content: View>: View {
     public let trackHitRect: Bool
     @Environment(\.colorScheme) private var envScheme
     @Environment(\.useInWindowGlassPreview) private var envUseInWindowPreview
+    @Environment(\.panelInteractionState) private var envInteractionState
     @ViewBuilder public let content: () -> Content
 
     public init(
@@ -245,6 +246,17 @@ public struct GlassIslandContainer<Content: View>: View {
                     ),
                     lineWidth: 1.0
                 )
+            )
+            .overlay(
+                Group {
+                    if let state = envInteractionState, trackHitRect {
+                        IslandOpticalEffectsOverlay(
+                            interactionState: state,
+                            cornerRadius: cornerRadius,
+                            rimTint: rimTint
+                        )
+                    }
+                }
             )
             .shadow(color: Color.black.opacity(0.28), radius: 10, x: 0, y: 6)
             .background(

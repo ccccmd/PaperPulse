@@ -7,9 +7,11 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using PaperPulse.Core.Models;
 using PaperPulse.Core.Services;
@@ -25,10 +27,13 @@ namespace PaperPulse.Windows.Views
             Action<int?> onHoverChartYear,
             Action onRequestRebuild,
             Action<string, string>? onBalloonNotify,
-            bool isStaticShareRender = false)
+            bool isStaticShareRender = false,
+            bool animateEntrance = false,
+            bool flipDetailToLeft = true)
         {
             var isSprinting = store.IsSprinting(item);
             var rim = isSprinting ? GlassTheme.LockAmberColor : GlassTheme.EmeraldColor;
+            var runAnim = animateEntrance && !isStaticShareRender && store.Preferences.EnableDynamicEffects;
 
             var rootStack = new StackPanel
             {
@@ -39,8 +44,8 @@ namespace PaperPulse.Windows.Views
             // 1. Header
             rootStack.Children.Add(BuildCardHeader(item, store, isStaticShareRender, onRequestRebuild));
 
-            // 2. Hero Countdown
-            var hero = BuildHeroCountdown(item, store);
+            // 2. Hero Countdown (with Stage-2 focus unblur & rolling odometer)
+            var hero = BuildHeroCountdown(item, store, runAnim);
             hero.Margin = new Thickness(0, 11, 0, 0);
             rootStack.Children.Add(hero);
 
@@ -63,7 +68,7 @@ namespace PaperPulse.Windows.Views
             // 5. 5-Year Acceptance Sparkline OR Submission Journey Timeline OR Journal Block
             if (item.AcceptanceHistory.Count > 0)
             {
-                var chart = BuildAcceptanceSparklineChart(item, hoveredChartYear, onHoverChartYear, isStaticShareRender);
+                var chart = BuildAcceptanceSparklineChart(item, hoveredChartYear, onHoverChartYear, isStaticShareRender, runAnim);
                 chart.Margin = new Thickness(0, 10, 0, 0);
                 rootStack.Children.Add(chart);
             }
@@ -137,11 +142,37 @@ namespace PaperPulse.Windows.Views
                 Child = rootStack
             };
 
-            return GlassTheme.CreateGlassIsland(
+            var island = GlassTheme.CreateGlassIsland(
                 padded,
                 cornerRadius: 18,
                 darkness: Math.Min(0.68, store.Preferences.GlassDarkness + 0.11),
-                accentRim: rim);
+                accentRim: rim,
+                registerOptics: !isStaticShareRender);
+
+            if (runAnim)
+            {
+                var quintOut = new QuinticEase { EasingMode = EasingMode.EaseOut };
+                var scale = new ScaleTransform(0.965, 0.965);
+                var translate = new TranslateTransform(flipDetailToLeft ? 13.0 : -13.0, 0.0);
+                var tg = new TransformGroup();
+                tg.Children.Add(scale);
+                tg.Children.Add(translate);
+
+                island.RenderTransformOrigin = new Point(flipDetailToLeft ? 1.0 : 0.0, 0.18);
+                island.RenderTransform = tg;
+                island.Opacity = 0.0;
+
+                island.BeginAnimation(UIElement.OpacityProperty,
+                    new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(210)) { EasingFunction = quintOut });
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                    new DoubleAnimation(0.965, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = quintOut });
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty,
+                    new DoubleAnimation(0.965, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = quintOut });
+                translate.BeginAnimation(TranslateTransform.XProperty,
+                    new DoubleAnimation(flipDetailToLeft ? 13.0 : -13.0, 0.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = quintOut });
+            }
+
+            return island;
         }
 
         private static UIElement BuildCardHeader(
@@ -268,7 +299,7 @@ namespace PaperPulse.Windows.Views
             return grid;
         }
 
-        private static FrameworkElement BuildHeroCountdown(TrackedDisplayItem item, PaperPulseStore store)
+        private static FrameworkElement BuildHeroCountdown(TrackedDisplayItem item, PaperPulseStore store, bool animateReveal = false)
         {
             var stack = new StackPanel { Orientation = Orientation.Vertical };
 
@@ -299,7 +330,7 @@ namespace PaperPulse.Windows.Views
                 row.Children.Add(pill);
 
                 var numRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
-                numRow.Children.Add(new TextBlock
+                var primaryTb = new TextBlock
                 {
                     Text = hero.Primary,
                     FontFamily = GlassTheme.UiFont,
@@ -307,7 +338,29 @@ namespace PaperPulse.Windows.Views
                     FontWeight = FontWeights.Bold,
                     Foreground = urgent ? GlassTheme.UrgentCoralBrush : Brushes.White,
                     Margin = new Thickness(0, 0, 5, 0)
-                });
+                };
+                numRow.Children.Add(primaryTb);
+
+                if (animateReveal && int.TryParse(hero.Primary, out var targetVal) && targetVal > 0)
+                {
+                    primaryTb.Text = "0";
+                    var startTick = Environment.TickCount64;
+                    var rollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+                    rollTimer.Tick += (_, _) =>
+                    {
+                        var elapsedMs = Environment.TickCount64 - startTick;
+                        if (elapsedMs < 35) return;
+                        var t = Math.Min(1.0, (elapsedMs - 35.0) / 270.0);
+                        var eased = MotionEffectsMath.EaseOutExpo(t);
+                        primaryTb.Text = ((int)Math.Round(targetVal * eased)).ToString();
+                        if (t >= 1.0)
+                        {
+                            primaryTb.Text = hero.Primary;
+                            rollTimer.Stop();
+                        }
+                    };
+                    rollTimer.Start();
+                }
                 if (!string.IsNullOrEmpty(hero.Unit))
                 {
                     numRow.Children.Add(new TextBlock
@@ -462,6 +515,26 @@ namespace PaperPulse.Windows.Views
                 });
             }
 
+            if (animateReveal)
+            {
+                var blur = new BlurEffect { Radius = 3.5 };
+                stack.Effect = blur;
+                stack.Opacity = 0.36;
+                var fadeAnim = new DoubleAnimation(0.36, 1.0, TimeSpan.FromMilliseconds(220))
+                {
+                    BeginTime = TimeSpan.FromMilliseconds(45),
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                };
+                var blurAnim = new DoubleAnimation(3.5, 0.0, TimeSpan.FromMilliseconds(220))
+                {
+                    BeginTime = TimeSpan.FromMilliseconds(45),
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                };
+                blurAnim.Completed += (_, _) => stack.Effect = null;
+                stack.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
+                blur.BeginAnimation(BlurEffect.RadiusProperty, blurAnim);
+            }
+
             return stack;
         }
 
@@ -556,7 +629,8 @@ namespace PaperPulse.Windows.Views
             TrackedDisplayItem item,
             int? hoveredChartYear,
             Action<int?> onHoverChartYear,
-            bool isStaticShareRender)
+            bool isStaticShareRender,
+            bool animateDraw = false)
         {
             var points = item.AcceptanceHistory.TakeLast(6).ToList();
             var activeYear = hoveredChartYear ?? points.LastOrDefault()?.Year;
@@ -644,8 +718,21 @@ namespace PaperPulse.Windows.Views
                     Width = barW,
                     Height = barH,
                     CornerRadius = new CornerRadius(5.5),
-                    Background = barFill
+                    Background = barFill,
+                    RenderTransformOrigin = new Point(0.5, 1.0)
                 };
+                if (animateDraw)
+                {
+                    var barScale = new ScaleTransform(1.0, 0.06);
+                    barBorder.RenderTransform = barScale;
+                    barScale.BeginAnimation(
+                        ScaleTransform.ScaleYProperty,
+                        new DoubleAnimation(0.06, 1.0, TimeSpan.FromMilliseconds(350))
+                        {
+                            BeginTime = TimeSpan.FromMilliseconds(85 + idx * 28),
+                            EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut }
+                        });
+                }
                 Canvas.SetLeft(barBorder, barX);
                 Canvas.SetTop(barBorder, barY);
                 canvas.Children.Add(barBorder);
@@ -721,6 +808,67 @@ namespace PaperPulse.Windows.Views
                 };
                 canvas.Children.Add(curvePath);
 
+                if (animateDraw)
+                {
+                    var clipGeom = new RectangleGeometry(new Rect(0, -12, 0, chartH + 24));
+                    curvePath.Clip = clipGeom;
+                    clipGeom.BeginAnimation(
+                        RectangleGeometry.RectProperty,
+                        new RectAnimation(
+                            new Rect(0, -12, 0, chartH + 24),
+                            new Rect(0, -12, chartW + 8, chartH + 24),
+                            TimeSpan.FromMilliseconds(440))
+                        {
+                            BeginTime = TimeSpan.FromMilliseconds(85),
+                            EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut }
+                        });
+
+                    // Riding white-emerald laser spark tip along Bezier curve
+                    var laserTip = new Ellipse
+                    {
+                        Width = 7.0,
+                        Height = 7.0,
+                        Fill = Brushes.White,
+                        Opacity = 0.0,
+                        IsHitTestVisible = false,
+                        Effect = new DropShadowEffect
+                        {
+                            Color = GlassTheme.EmeraldColor,
+                            BlurRadius = 8,
+                            ShadowDepth = 0,
+                            Opacity = 0.95
+                        }
+                    };
+                    Canvas.SetLeft(laserTip, coords[0].X - 3.5);
+                    Canvas.SetTop(laserTip, coords[0].Y - 3.5);
+                    canvas.Children.Add(laserTip);
+
+                    var tipStart = Environment.TickCount64;
+                    var tipTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+                    tipTimer.Tick += (_, _) =>
+                    {
+                        var el = Environment.TickCount64 - tipStart;
+                        if (el < 85) return;
+                        var p = Math.Min(1.0, (el - 85.0) / 440.0);
+                        var eased = MotionEffectsMath.EaseOutQuint(p);
+                        if (p >= 0.985)
+                        {
+                            laserTip.Opacity = 0.0;
+                            tipTimer.Stop();
+                            return;
+                        }
+                        var floatIdx = (coords.Length - 1) * eased;
+                        var seg = Math.Clamp((int)Math.Floor(floatIdx), 0, coords.Length - 2);
+                        var lt = floatIdx - seg;
+                        var tx = coords[seg].X + (coords[seg + 1].X - coords[seg].X) * lt;
+                        var ty = coords[seg].Y + (coords[seg + 1].Y - coords[seg].Y) * lt;
+                        Canvas.SetLeft(laserTip, tx - 3.5);
+                        Canvas.SetTop(laserTip, ty - 3.5);
+                        laserTip.Opacity = 1.0;
+                    };
+                    tipTimer.Start();
+                }
+
                 var selIdx = points.FindIndex(p => p.Year == activePoint?.Year);
                 if (selIdx >= 0)
                 {
@@ -731,11 +879,22 @@ namespace PaperPulse.Windows.Views
                         Fill = Brushes.White,
                         Stroke = GlassTheme.EmeraldDeepBrush,
                         StrokeThickness = 2,
-                        IsHitTestVisible = false
+                        IsHitTestVisible = false,
+                        Opacity = animateDraw ? 0.0 : 1.0
                     };
                     Canvas.SetLeft(dot, coords[selIdx].X - 3.75);
                     Canvas.SetTop(dot, coords[selIdx].Y - 3.75);
                     canvas.Children.Add(dot);
+
+                    if (animateDraw)
+                    {
+                        dot.BeginAnimation(
+                            UIElement.OpacityProperty,
+                            new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(140))
+                            {
+                                BeginTime = TimeSpan.FromMilliseconds(430)
+                            });
+                    }
                 }
             }
 
@@ -825,6 +984,26 @@ namespace PaperPulse.Windows.Views
             }
 
             stack.Children.Add(chipPanel);
+            if (animateReveal)
+            {
+                var blur = new BlurEffect { Radius = 3.5 };
+                stack.Effect = blur;
+                stack.Opacity = 0.36;
+                var fadeAnim = new DoubleAnimation(0.36, 1.0, TimeSpan.FromMilliseconds(220))
+                {
+                    BeginTime = TimeSpan.FromMilliseconds(45),
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                };
+                var blurAnim = new DoubleAnimation(3.5, 0.0, TimeSpan.FromMilliseconds(220))
+                {
+                    BeginTime = TimeSpan.FromMilliseconds(45),
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                };
+                blurAnim.Completed += (_, _) => stack.Effect = null;
+                stack.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
+                blur.BeginAnimation(BlurEffect.RadiusProperty, blurAnim);
+            }
+
             return stack;
         }
 
@@ -947,6 +1126,26 @@ namespace PaperPulse.Windows.Views
                 stack.Children.Add(btn);
             }
 
+            if (animateReveal)
+            {
+                var blur = new BlurEffect { Radius = 3.5 };
+                stack.Effect = blur;
+                stack.Opacity = 0.36;
+                var fadeAnim = new DoubleAnimation(0.36, 1.0, TimeSpan.FromMilliseconds(220))
+                {
+                    BeginTime = TimeSpan.FromMilliseconds(45),
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                };
+                var blurAnim = new DoubleAnimation(3.5, 0.0, TimeSpan.FromMilliseconds(220))
+                {
+                    BeginTime = TimeSpan.FromMilliseconds(45),
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                };
+                blurAnim.Completed += (_, _) => stack.Effect = null;
+                stack.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
+                blur.BeginAnimation(BlurEffect.RadiusProperty, blurAnim);
+            }
+
             return stack;
         }
 
@@ -999,16 +1198,53 @@ namespace PaperPulse.Windows.Views
                 rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
                 rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-                var dot = new Ellipse
+                UIElement nodeVisual;
+                if (ev.Kind == SubmissionEventKind.Accepted)
                 {
-                    Width = 9,
-                    Height = 9,
-                    Fill = nodeBrush,
-                    VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(0, 3, 0, 0)
-                };
-                Grid.SetColumn(dot, 0);
-                rowGrid.Children.Add(dot);
+                    var accGrid = new Grid
+                    {
+                        Width = 15,
+                        Height = 15,
+                        VerticalAlignment = VerticalAlignment.Top,
+                        Margin = new Thickness(-3, 0, 0, 0)
+                    };
+                    accGrid.Children.Add(new Ellipse
+                    {
+                        Width = 15,
+                        Height = 15,
+                        Stroke = GlassTheme.AlphaBrush(GlassTheme.RankAGoldColor, 0.72),
+                        StrokeThickness = 1.2,
+                        Effect = new DropShadowEffect
+                        {
+                            Color = GlassTheme.RankAGoldColor,
+                            BlurRadius = 6,
+                            ShadowDepth = 0,
+                            Opacity = 0.75
+                        }
+                    });
+                    accGrid.Children.Add(new Ellipse
+                    {
+                        Width = 9,
+                        Height = 9,
+                        Fill = nodeBrush,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    nodeVisual = accGrid;
+                }
+                else
+                {
+                    nodeVisual = new Ellipse
+                    {
+                        Width = 9,
+                        Height = 9,
+                        Fill = nodeBrush,
+                        VerticalAlignment = VerticalAlignment.Top,
+                        Margin = new Thickness(0, 3, 0, 0)
+                    };
+                }
+                Grid.SetColumn(nodeVisual, 0);
+                rowGrid.Children.Add(nodeVisual);
 
                 var rightCol = new StackPanel { Orientation = Orientation.Vertical };
                 var topLine = new DockPanel { LastChildFill = false };

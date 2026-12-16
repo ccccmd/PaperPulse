@@ -482,6 +482,7 @@ namespace PaperPulse.Windows.Views
             Action<WindowPinMode> onApplyPinMode,
             Action<string, string> onSendTestNotification,
             Action onExportWatchlistIcs,
+            Action onPreviewSprintIgnition,
             Action onRequestRebuild)
         {
             var outer = new DockPanel { Margin = new Thickness(16) };
@@ -676,6 +677,57 @@ namespace PaperPulse.Windows.Views
             };
             slider.PreviewMouseLeftButtonUp += (_, _) => onRequestRebuild();
             body.Children.Add(slider);
+
+            // 3b. Dynamic Pulse, Specular Optics & Celebration Motion Toggle + Instant Preview
+            var fxCheck = new CheckBox
+            {
+                IsChecked = store.Preferences.EnableDynamicEffects,
+                Margin = new Thickness(0, 0, 0, 6),
+                Content = new TextBlock
+                {
+                    Text = "开启灵动脉搏与光学追光动效（心电扫描 / 鼠标玻璃折射 / 录用礼花）",
+                    FontFamily = GlassTheme.UiFont,
+                    FontSize = 11.2,
+                    Foreground = GlassTheme.TextPrimaryBrush,
+                    TextWrapping = TextWrapping.Wrap
+                }
+            };
+            fxCheck.Checked += (_, _) =>
+            {
+                store.Preferences.EnableDynamicEffects = true;
+                store.SavePreferences();
+                onRequestRebuild();
+            };
+            fxCheck.Unchecked += (_, _) =>
+            {
+                store.Preferences.EnableDynamicEffects = false;
+                store.SavePreferences();
+                onRequestRebuild();
+            };
+            body.Children.Add(fxCheck);
+
+            if (store.Preferences.EnableDynamicEffects)
+            {
+                var fxPreviewRow = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Margin = new Thickness(0, 0, 0, 11)
+                };
+                var confettiBtn = CreateSelectChip("🎉 预览录用流光礼花", true, GlassTheme.RankAGoldColor, () =>
+                {
+                    store.TriggerCelebrationBurst();
+                    store.ShowToast("🎉 录用流光礼花预览 · 祝 Paper 篇篇命中！");
+                });
+                fxPreviewRow.Children.Add(confettiBtn);
+
+                var igniteBtn = CreateSelectChip("🔥 预览冲刺点火扫光", true, GlassTheme.LockAmberColor, () =>
+                {
+                    onPreviewSprintIgnition();
+                    store.ShowToast("🔥 冲刺舱充能扫光预览");
+                });
+                fxPreviewRow.Children.Add(igniteBtn);
+                body.Children.Add(fxPreviewRow);
+            }
 
             // 4. Neutral Notification Toggle & Lead Days (ZERO SE bias!)
             var notifyCheck = new CheckBox

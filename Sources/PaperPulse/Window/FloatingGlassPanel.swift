@@ -30,6 +30,20 @@ public final class PanelInteractionState: ObservableObject {
     @Published public var detailStage1CardSettled: Bool = true
     @Published public var detailStage2HeroUnblurred: Bool = true
     @Published public var detailStage3ChartTrim: CGFloat = 1.0
+    @Published public var detailHeroDigitProgress: Double = 1.0
+
+    // Dynamic Spatial Optics, Live ECG & Celebration Confetti State
+    @Published public var cursorCanvasPoint: CGPoint?
+    @Published public var isPanelVisibleForMotion: Bool = true
+    @Published public var activeCelebrationStart: Date?
+    @Published public var activeCelebrationSeeds: [CelebrationParticleSeed] = []
+    @Published public var activeIgnitionStart: Date?
+    @Published public var activeIgnitionIsEmerald: Bool = false
+    public var fixedMotionSnapshotPhase: Double?
+    public var fixedCelebrationSnapshotElapsed: Double?
+    private var digitRollTask: Task<Void, Never>?
+    private var celebrationCleanupTask: Task<Void, Never>?
+    private var ignitionCleanupTask: Task<Void, Never>?
 
     @Published public var hoveredRailKey: String?
     @Published public var hoveredRowID: String?
@@ -68,7 +82,62 @@ public final class PanelInteractionState: ObservableObject {
         startOutsideDomainPopoverDismissMonitors()
     }
 
+    public var isDynamicEffectsEnabled: Bool {
+        guard let store else { return true }
+        if !store.preferences.enableDynamicEffects { return false }
+        if fixedMotionSnapshotPhase != nil || fixedCelebrationSnapshotElapsed != nil { return true }
+        return !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    public var shouldRunAmbientMotion: Bool {
+        if fixedMotionSnapshotPhase != nil { return false }
+        if disableDetailAnimationForSnapshots || GlassTheme.useInWindowPreviewMaterial { return false }
+        return isPanelVisibleForMotion && !isEdgeTucked && isDynamicEffectsEnabled
+    }
+
+    public func triggerCelebration(burstToken: Int) {
+        guard isDynamicEffectsEnabled else { return }
+        celebrationCleanupTask?.cancel()
+        activeCelebrationSeeds = MotionEffectsMath.generateCelebrationSeeds(count: 38, burstToken: burstToken)
+        activeCelebrationStart = Date()
+        HapticEngine.alignmentClick()
+        celebrationCleanupTask = Task { @MainActor [weak self] in
+            let nanos = UInt64((MotionEffectsMath.celebrationDuration + 0.08) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanos)
+            guard !Task.isCancelled else { return }
+            self?.activeCelebrationStart = nil
+        }
+    }
+
+    public func triggerSprintIgnition(isAllClear: Bool) {
+        guard isDynamicEffectsEnabled else { return }
+        ignitionCleanupTask?.cancel()
+        activeIgnitionIsEmerald = isAllClear
+        activeIgnitionStart = Date()
+        HapticEngine.alignmentClick()
+        ignitionCleanupTask = Task { @MainActor [weak self] in
+            let nanos = UInt64((MotionEffectsMath.ignitionSweepDuration + 0.08) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanos)
+            guard !Task.isCancelled else { return }
+            self?.activeIgnitionStart = nil
+        }
+    }
+
+    public func updateCursorCanvasPoint(_ pt: CGPoint?) {
+        guard isDynamicEffectsEnabled else {
+            if cursorCanvasPoint != nil { cursorCanvasPoint = nil }
+            return
+        }
+        if let pt, let prev = cursorCanvasPoint {
+            if hypot(pt.x - prev.x, pt.y - prev.y) < 2.2 { return }
+        }
+        cursorCanvasPoint = pt
+    }
+
     public func invalidateTimers() {
+        digitRollTask?.cancel()
+        celebrationCleanupTask?.cancel()
+        ignitionCleanupTask?.cancel()
         autoHideTimer?.invalidate()
         autoHideTimer = nil
         if let monitor = globalMouseDownMonitor {
@@ -453,6 +522,8 @@ public final class PanelInteractionState: ObservableObject {
 
     public func hideCompletelyToMenuBar() {
         panel?.resetDragStateIfNeeded()
+        isPanelVisibleForMotion = false
+        cursorCanvasPoint = nil
         store?.pinnedItem = nil
         store?.hoveredItem = nil
         store?.isShowingDomainPopover = false
@@ -461,6 +532,7 @@ public final class PanelInteractionState: ObservableObject {
 
     public func showPanelFromMenuBarOrHotkey() {
         guard let panel else { return }
+        isPanelVisibleForMotion = true
         if isEdgeTucked {
             panel.orderFrontRegardless()
             untuckFromEdge()
@@ -512,23 +584,42 @@ public final class PanelInteractionState: ObservableObject {
     // MARK: - 3-Stage Staggered Detail Card Settle Choreography
 
     public func triggerDetailChoreography(for itemID: String) {
-        if disableDetailAnimationForSnapshots || GlassTheme.useInWindowPreviewMaterial {
+        if !isDynamicEffectsEnabled || disableDetailAnimationForSnapshots || GlassTheme.useInWindowPreviewMaterial {
             activeChoreographedItemID = itemID
             detailStage1CardSettled = true
             detailStage2HeroUnblurred = true
             detailStage3ChartTrim = 1.0
+            detailHeroDigitProgress = 1.0
             return
         }
         guard activeChoreographedItemID != itemID else { return }
         activeChoreographedItemID = itemID
         hoveredChartYear = nil
+        digitRollTask?.cancel()
 
         detailStage1CardSettled = false
         detailStage2HeroUnblurred = false
         detailStage3ChartTrim = 0.0
+        detailHeroDigitProgress = 0.12
 
         withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.26)) {
             detailStage1CardSettled = true
+        }
+
+        // Smooth 60fps Ease-Out-Expo rolling odometer for primary countdown digits
+        digitRollTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 35_000_000)
+            guard let self, self.activeChoreographedItemID == itemID else { return }
+            let start = ProcessInfo.processInfo.systemUptime
+            let dur = 0.28
+            while !Task.isCancelled {
+                let elapsed = ProcessInfo.processInfo.systemUptime - start
+                let t = min(1.0, max(0.0, elapsed / dur))
+                self.detailHeroDigitProgress = MotionEffectsMath.easeOutExpo(t)
+                if t >= 1.0 { break }
+                try? await Task.sleep(nanoseconds: 16_000_000)
+            }
+            self.detailHeroDigitProgress = 1.0
         }
 
         Task { @MainActor [weak self] in
@@ -587,6 +678,19 @@ public final class PanelInteractionState: ObservableObject {
             return
         }
 
+        let mouseScreen = NSEvent.mouseLocation
+        let winFrame = panel.frame
+        let localX = mouseScreen.x - winFrame.minX
+        let localTopDownY = winFrame.maxY - mouseScreen.y
+        let pt = CGPoint(x: localX, y: localTopDownY)
+
+        let insideAnyIsland = interactiveRects.contains { rect in
+            rect.insetBy(dx: -20, dy: -20).contains(pt)
+        }
+        if !insideAnyIsland && cursorCanvasPoint != nil && fixedMotionSnapshotPhase == nil {
+            cursorCanvasPoint = nil
+        }
+
         guard !panel.isActivelyDraggingWindow,
               store.preferences.edgeDockSide != .none,
               store.preferences.autoHideWhenDocked,
@@ -599,16 +703,6 @@ public final class PanelInteractionState: ObservableObject {
         if panel.firstResponder is NSTextView {
             cursorOutsideTicks = 0
             return
-        }
-
-        let mouseScreen = NSEvent.mouseLocation
-        let winFrame = panel.frame
-        let localX = mouseScreen.x - winFrame.minX
-        let localTopDownY = winFrame.maxY - mouseScreen.y
-        let pt = CGPoint(x: localX, y: localTopDownY)
-
-        let insideAnyIsland = interactiveRects.contains { rect in
-            rect.insetBy(dx: -20, dy: -20).contains(pt)
         }
 
         if insideAnyIsland {
@@ -706,6 +800,7 @@ public final class FloatingGlassPanel: NSPanel {
         self.becomesKeyOnlyIfNeeded = true
         self.hidesOnDeactivate = false
         self.isMovableByWindowBackground = false
+        self.acceptsMouseMovedEvents = true
         self.animationBehavior = .utilityWindow
         applyPinMode(.alwaysOnTop)
     }
@@ -724,6 +819,8 @@ public final class FloatingGlassPanel: NSPanel {
 
     public override func orderOut(_ sender: Any?) {
         resetDragStateIfNeeded()
+        interactionState?.isPanelVisibleForMotion = false
+        interactionState?.cursorCanvasPoint = nil
         super.orderOut(sender)
     }
 
@@ -912,6 +1009,15 @@ public final class FloatingGlassPanel: NSPanel {
                     return
                 }
             }
+            super.sendEvent(event)
+
+        case .mouseMoved, .mouseEntered:
+            let pt = canvasPoint(for: event)
+            interactionState?.updateCursorCanvasPoint(pt)
+            super.sendEvent(event)
+
+        case .mouseExited:
+            interactionState?.updateCursorCanvasPoint(nil)
             super.sendEvent(event)
 
         default:

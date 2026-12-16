@@ -354,6 +354,23 @@ struct PaperPulseTestRunner {
         check(journeyWork.venueTrailSummary == "NeurIPS ➔ TPAMI" && journeyWork.isAccepted,
               "Multi-venue ResearchWorkProject captures cross-venue transfer 'NeurIPS ➔ TPAMI' and accepted status")
 
+        // 13. Cross-Platform Motion Physics, ECG Oscilloscope Curve & Celebration Confetti Tests
+        let rPeak = MotionEffectsMath.ecgNormalizedY(at: 0.43)
+        let baseline = abs(MotionEffectsMath.ecgNormalizedY(at: 0.02))
+        check(rPeak < -0.90 && baseline < 0.02,
+              "ECG oscilloscope waveform produces sharp R-wave spike (\(String(format: "%.2f", rPeak))) over calm baseline")
+
+        let headGlow = MotionEffectsMath.ecgPhosphorIntensity(sampleX: 0.49, headPhase: 0.50)
+        let farTrail = MotionEffectsMath.ecgPhosphorIntensity(sampleX: 0.90, headPhase: 0.50)
+        check(headGlow > 0.90 && farTrail == 0.0,
+              "ECG phosphor trail decays monotonically behind sweeping head with zero wrap-ahead leakage")
+
+        let seeds = MotionEffectsMath.generateCelebrationSeeds(count: 38, burstToken: 3)
+        let midFrame = MotionEffectsMath.evaluateParticle(seeds[0], elapsed: 0.35, canvasWidth: 700, canvasHeight: 700)
+        let expiredFrame = MotionEffectsMath.evaluateParticle(seeds[0], elapsed: 1.60, canvasWidth: 700, canvasHeight: 700)
+        check(seeds.count == 38 && (midFrame?.opacity ?? 0) > 0.7 && expiredFrame == nil,
+              "Celebration foil confetti generates 38 deterministic 3D particles and self-terminates cleanly after \(MotionEffectsMath.celebrationDuration)s")
+
         print("=== Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 {
             exit(1)

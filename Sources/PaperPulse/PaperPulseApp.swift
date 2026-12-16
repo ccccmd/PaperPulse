@@ -303,6 +303,28 @@ final class PaperPulseAppDelegate: NSObject, NSApplicationDelegate {
         store.pinnedItem = store.personalRevisionItems.first
         try? await Task.sleep(nanoseconds: 200_000_000)
         renderSnapshot(named: "v2_5_paper_journey_timeline.png", in: directory)
+
+        // State 6: Accepted Celebration Foil Confetti + Cursor Specular Rim + Live ECG Phosphor Sweep
+        store.appendJourneyEvent(
+            toWorkID: demoWork.id,
+            kind: .accepted,
+            eventDate: now,
+            venueAbbr: "TPAMI",
+            domain: .AI,
+            rank: .A,
+            manuscriptID: "TPAMI-2026-10-2194",
+            reviewScores: "Accept",
+            note: "二审全票通过正式录用！"
+        )
+        interactionState.fixedMotionSnapshotPhase = 0.46
+        interactionState.fixedCelebrationSnapshotElapsed = 0.36
+        interactionState.activeCelebrationSeeds = MotionEffectsMath.generateCelebrationSeeds(count: 38, burstToken: 7)
+        interactionState.cursorCanvasPoint = CGPoint(x: 338, y: 128)
+        try? await Task.sleep(nanoseconds: 160_000_000)
+        renderSnapshot(named: "v2_6_pulse_and_celebration.png", in: directory)
+        interactionState.fixedMotionSnapshotPhase = nil
+        interactionState.fixedCelebrationSnapshotElapsed = nil
+        interactionState.cursorCanvasPoint = nil
     }
 
     private func renderSnapshot(named fileName: String, in directory: URL) {

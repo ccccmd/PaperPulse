@@ -189,8 +189,20 @@ public struct CollapsedRailView: View {
                             .frame(width: 38, height: 38)
                             .shadow(color: ringColor.opacity(0.45), radius: 4)
 
+                        // Glowing Orbital Tip Spark at Progress Leading Edge
+                        let tipAngle = (ring.progress * 2.0 * .pi) - (.pi * 0.5)
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 4.5, height: 4.5)
+                            .shadow(color: ringColor, radius: 5)
+                            .offset(
+                                x: CGFloat(cos(tipAngle)) * 19.0,
+                                y: CGFloat(sin(tipAngle)) * 19.0
+                            )
+
                         Text(ring.microText)
                             .font(.system(size: 10.5, weight: .bold, design: .rounded).monospacedDigit())
+                            .contentTransition(.numericText(countsDown: true))
                             .foregroundStyle(GlassTheme.textPrimary)
                     }
 
@@ -207,20 +219,12 @@ public struct CollapsedRailView: View {
                 }
             }
         } else {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [GlassTheme.emerald, GlassTheme.emeraldDeep],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 36, height: 36)
-                Image(systemName: "waveform.path.ecg")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(Color(red: 0.04, green: 0.14, blue: 0.06))
-            }
+            LiveECGPulseBadgeView(
+                store: store,
+                interactionState: interactionState,
+                size: 36,
+                cornerRadius: 12
+            )
         }
     }
 
@@ -259,6 +263,7 @@ public struct CollapsedRailView: View {
                         .foregroundStyle(isActive ? GlassTheme.emerald : GlassTheme.textPrimary.opacity(isHovered ? 1.0 : 0.76))
                 }
                 .frame(width: 36, height: 34)
+                .scaleEffect(isHovered ? 1.07 : 1.0)
 
                 if hasDot {
                     Circle()

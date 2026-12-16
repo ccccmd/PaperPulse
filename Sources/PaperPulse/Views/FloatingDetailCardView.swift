@@ -96,7 +96,8 @@ public struct FloatingDetailCardView: View {
             .padding(15)
             .frame(width: 318)
         }
-        .offset(x: stage1Ready ? 0 : (interactionState.flipDetailToLeft ? 10 : -10))
+        .offset(x: stage1Ready ? 0 : (interactionState.flipDetailToLeft ? 12 : -12))
+        .scaleEffect(stage1Ready ? 1.0 : 0.965, anchor: interactionState.flipDetailToLeft ? .trailing : .leading)
         .opacity(stage1Ready ? 1.0 : 0.0)
         .onAppear {
             if !isStaticShareRender {
@@ -182,8 +183,20 @@ public struct FloatingDetailCardView: View {
                 let urgent = DeadlineTimeEngine.isUrgent(target, from: store.now)
 
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(hero.primary)
+                    let rolledPrimary: String = {
+                        if isStaticShareRender || interactionState.detailHeroDigitProgress >= 0.999 {
+                            return hero.primary
+                        }
+                        if let targetVal = Int(hero.primary) {
+                            let cur = max(0, Int(round(Double(targetVal) * interactionState.detailHeroDigitProgress)))
+                            return "\(cur)"
+                        }
+                        return hero.primary
+                    }()
+
+                    Text(rolledPrimary)
                         .font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit())
+                        .contentTransition(.numericText(countsDown: true))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(urgent ? GlassTheme.urgentCoral : Color.white)
@@ -521,11 +534,28 @@ public struct FloatingDetailCardView: View {
             .shadow(color: GlassTheme.emerald.opacity(0.60), radius: 4, x: 0, y: 2)
             .allowsHitTesting(false)
 
-            if chartTrim > 0.85, let selIdx = points.firstIndex(where: { $0.year == activeYear }) {
+            if chartTrim > 0.04 && chartTrim < 0.985 {
+                let floatIdx = CGFloat(coords.count - 1) * chartTrim
+                let segIdx = min(coords.count - 2, max(0, Int(floor(floatIdx))))
+                let localT = floatIdx - CGFloat(segIdx)
+                let p0 = coords[segIdx]
+                let p1 = coords[segIdx + 1]
+                let tipPt = CGPoint(
+                    x: p0.x + (p1.x - p0.x) * localT,
+                    y: p0.y + (p1.y - p0.y) * localT
+                )
                 Circle()
                     .fill(Color.white)
-                    .frame(width: 7, height: 7)
+                    .frame(width: 6.5, height: 6.5)
+                    .shadow(color: GlassTheme.emerald, radius: 6)
+                    .position(tipPt)
+                    .allowsHitTesting(false)
+            } else if chartTrim >= 0.985, let selIdx = points.firstIndex(where: { $0.year == activeYear }) {
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 7.5, height: 7.5)
                     .overlay(Circle().stroke(GlassTheme.emeraldDeep, lineWidth: 2))
+                    .shadow(color: GlassTheme.emerald.opacity(0.65), radius: 4)
                     .position(coords[selIdx])
                     .allowsHitTesting(false)
             }
@@ -791,6 +821,12 @@ public struct FloatingDetailCardView: View {
                     .frame(width: 1.2, height: 5)
 
                 ZStack {
+                    if event.kind == .accepted {
+                        Circle()
+                            .stroke(GlassTheme.rankAGold.opacity(0.55), lineWidth: 1.1)
+                            .frame(width: 20, height: 20)
+                            .shadow(color: GlassTheme.rankAGold.opacity(0.5), radius: 4)
+                    }
                     Circle()
                         .fill(nodeColor.opacity(isLast ? 0.26 : 0.14))
                         .frame(width: 16, height: 16)

@@ -33,6 +33,9 @@ namespace PaperPulse.Core.Services
         private DateTimeOffset _now = DateTimeOffset.Now;
         private bool _isSyncing;
         private string? _toastMessage;
+        private int _celebrationBurstToken;
+        private int _sprintIgnitionToken;
+        private bool _sprintIgnitionIsAllClear;
 
         public HashSet<SidebarSection> ExpandedSections { get; } = new HashSet<SidebarSection>
         {
@@ -175,6 +178,9 @@ namespace PaperPulse.Core.Services
         public DateTimeOffset Now => _now;
         public bool IsSyncing => _isSyncing;
         public string? ToastMessage => _toastMessage;
+        public int CelebrationBurstToken => _celebrationBurstToken;
+        public int SprintIgnitionToken => _sprintIgnitionToken;
+        public bool SprintIgnitionIsAllClear => _sprintIgnitionIsAllClear;
         public bool IsPrivacyMaskActive => Preferences.PresentationPrivacyMode || _isScreenMirrored;
         public int UnreadDiffCount => DiffNotices.Count(d => !d.IsRead);
         public int ArchivedWorkCount => ResearchWorks.Count(w => w.IsArchived);
@@ -452,6 +458,9 @@ namespace PaperPulse.Core.Services
                     SavePreferences(recomputeFilters: true);
                 }
                 RefreshSprintPdfStatus();
+                _sprintIgnitionIsAllClear = false;
+                _sprintIgnitionToken++;
+                NotifyChanged(nameof(SprintIgnitionToken));
                 ShowToast($"🔥 已开启 {title} 截稿冲刺舱");
             }
             NotifyChanged(nameof(ActiveSprint));
@@ -463,9 +472,24 @@ namespace PaperPulse.Core.Services
             if (ActiveSprint == null) return;
             var target = ActiveSprint.Checklist.FirstOrDefault(c => c.Id == id);
             if (target == null) return;
+            var wasAllDone = ActiveSprint.CompletedCount == ActiveSprint.Checklist.Count;
             target.IsDone = !target.IsDone;
             _service.SaveJson(ActiveSprint, "active_sprint.json");
             NotifyChanged(nameof(ActiveSprint));
+            if (!wasAllDone && ActiveSprint.CompletedCount == ActiveSprint.Checklist.Count)
+            {
+                _sprintIgnitionIsAllClear = true;
+                _sprintIgnitionToken++;
+                NotifyChanged(nameof(SprintIgnitionToken));
+                ShowToast($"✨ 冲刺自检 {ActiveSprint.Checklist.Count}/{ActiveSprint.Checklist.Count} 全部就绪，祝顺利中稿！");
+            }
+        }
+
+        public void TriggerCelebrationBurst()
+        {
+            if (!Preferences.EnableDynamicEffects) return;
+            _celebrationBurstToken++;
+            NotifyChanged(nameof(CelebrationBurstToken));
         }
 
         public void LinkLocalPaperPdf(string path, int? pageLimit = null)
@@ -621,7 +645,15 @@ namespace PaperPulse.Core.Services
 
             var createdItem = _unfilteredActiveWorks.FirstOrDefault(x => x.WorkProject?.Id == work.Id);
             if (createdItem != null) PinnedItem = createdItem;
-            ShowToast($"✍️ 已建立工作档案：{title}");
+            if (initialKind == SubmissionEventKind.Accepted)
+            {
+                TriggerCelebrationBurst();
+                ShowToast($"🎉 恭喜录用！已建立工作档案：{title}");
+            }
+            else
+            {
+                ShowToast($"✍️ 已建立工作档案：{title}");
+            }
             return work;
         }
 
@@ -674,6 +706,11 @@ namespace PaperPulse.Core.Services
             PersistWorksAndRecompute();
             var refreshed = _unfilteredActiveWorks.FirstOrDefault(x => x.WorkProject?.Id == workId);
             if (refreshed != null) PinnedItem = refreshed;
+
+            if (kind == SubmissionEventKind.Accepted)
+            {
+                TriggerCelebrationBurst();
+            }
 
             ShowToast(kind == SubmissionEventKind.Accepted
                 ? $"🎉 恭喜录用！已记入《{work.Title}》历程"
