@@ -93,12 +93,15 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
         let originalSprint = store.activeSprint
         let originalDomains = store.preferences.enabledDomains
         let originalRanks = store.preferences.enabledRanks
+        let originalWorks = store.researchWorks
         defer {
             store.searchText = ""
             store.isShowingDomainPopover = false
             store.isShowingSettings = false
+            store.isShowingAddRevision = false
             store.preferences.enabledDomains = originalDomains
             store.preferences.enabledRanks = originalRanks
+            store.researchWorks = originalWorks
             store.activeSprint = originalSprint
             GlassTheme.useInWindowPreviewMaterial = false
         }
@@ -174,6 +177,67 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
         store.isShowingSettings = true
         try? await Task.sleep(nanoseconds: 200_000_000)
         renderSnapshot(named: "stress_2_settings_overlay.png", in: directory)
+
+        // State 5: Research Work & Multi-Venue Submission Journey Timeline Card
+        store.isShowingSettings = false
+        store.preferences.enabledDomains = Set(CCFDomain.allCases)
+        let now = Date()
+        let demoWork = ResearchWorkProject(
+            title: "LLM4FL: 基于大模型的缺陷定位",
+            currentVenueAbbr: "TOSEM",
+            domain: .SE,
+            currentRank: .A,
+            nextDeadline: now.addingTimeInterval(28 * 86400 + 5 * 3600),
+            createdAt: now.addingTimeInterval(-125 * 86400),
+            events: [
+                SubmissionJourneyEvent(
+                    kind: .submitted,
+                    timestamp: now.addingTimeInterval(-120 * 86400),
+                    venueAbbr: "ICSE",
+                    rank: .A,
+                    manuscriptID: "#1402",
+                    note: "ICSE Research Track 初稿投递"
+                ),
+                SubmissionJourneyEvent(
+                    kind: .rebuttalSubmitted,
+                    timestamp: now.addingTimeInterval(-72 * 86400),
+                    venueAbbr: "ICSE",
+                    rank: .A,
+                    reviewScores: "WA / WR / R",
+                    note: "提交 800 词 Rebuttal 回应真实缺陷泛化性问题"
+                ),
+                SubmissionJourneyEvent(
+                    kind: .rejected,
+                    timestamp: now.addingTimeInterval(-50 * 86400),
+                    venueAbbr: "ICSE",
+                    rank: .A,
+                    reviewScores: "WA / WR / R",
+                    note: "未录用；吸收 R2 建议扩充 Defects4J V2 实验后转投顶刊"
+                ),
+                SubmissionJourneyEvent(
+                    kind: .submitted,
+                    timestamp: now.addingTimeInterval(-32 * 86400),
+                    venueAbbr: "TOSEM",
+                    rank: .A,
+                    manuscriptID: "TOSEM-26-0418",
+                    note: "扩充 18 页实验正式转投 ACM TOSEM"
+                ),
+                SubmissionJourneyEvent(
+                    kind: .majorRevision,
+                    timestamp: now.addingTimeInterval(-2 * 86400),
+                    venueAbbr: "TOSEM",
+                    rank: .A,
+                    reviewScores: "Major / Minor / Minor",
+                    note: "一审返回大修，三位审稿人评价正面，需在 30 天内补统计显著性检验"
+                )
+            ]
+        )
+        store.researchWorks = [demoWork]
+        store.expandedSections = [.revisions, .overview]
+        store.activeSection = .revisions
+        store.pinnedItem = store.personalRevisionItems.first
+        try? await Task.sleep(nanoseconds: 220_000_000)
+        renderSnapshot(named: "v2_5_paper_journey_timeline.png", in: directory)
     }
 
     private func renderSnapshot(named fileName: String, in directory: URL) {

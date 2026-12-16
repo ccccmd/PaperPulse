@@ -115,7 +115,7 @@ public enum MilestoneKind: String, Codable, Sendable {
         case .specialIssue: return "特刊征稿"
         case .journalFirst: return "Journal-First"
         case .rollingJournal: return "常年滚动"
-        case .personalRevision: return "在投返修"
+        case .personalRevision: return "科研工作"
         }
     }
 

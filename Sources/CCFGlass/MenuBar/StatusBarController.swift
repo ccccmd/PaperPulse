@@ -142,7 +142,7 @@ public final class StatusBarController: NSObject {
         syncItem.target = self
         menu.addItem(syncItem)
 
-        let addRevItem = NSMenuItem(title: "新增在投论文 / 返修截止日...", action: #selector(addRevisionAction), keyEquivalent: "n")
+        let addRevItem = NSMenuItem(title: "新建科研工作 / 记录投稿历程...", action: #selector(addRevisionAction), keyEquivalent: "n")
         addRevItem.target = self
         menu.addItem(addRevItem)
 

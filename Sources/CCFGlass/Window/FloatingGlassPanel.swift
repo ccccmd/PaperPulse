@@ -32,7 +32,14 @@ public final class PanelInteractionState: ObservableObject {
     @Published public var hoveredChartYear: Int?
     @Published public var isCursorInsideDetailCard: Bool = false
 
-    // Add Revision Form Draft State
+    // Add / Update Research Work & Submission Journey Form Draft State
+    @Published public var draftWorkMode: Int = 0 // 0: 新建科研工作, 1: 已有工作记录新进展/转投
+    @Published public var draftSelectedWorkID: String = ""
+    @Published public var draftEventKind: SubmissionEventKind = .drafting
+    @Published public var draftEventDate: Date = Date()
+    @Published public var draftHasNextDeadline: Bool = true
+    @Published public var draftManuscriptID: String = ""
+    @Published public var draftReviewScores: String = ""
     @Published public var draftVenueAbbr: String = "TOSEM"
     @Published public var draftPaperTitle: String = ""
     @Published public var draftDomain: CCFDomain = .SE
@@ -59,12 +66,54 @@ public final class PanelInteractionState: ObservableObject {
 
     public func resetRevisionDraft(from store: CCFDataStore) {
         draftVenueAbbr = store.prefilledRevisionVenue
-        draftPaperTitle = ""
         draftDomain = store.prefilledRevisionDomain
         draftRank = store.prefilledRevisionRank
-        draftStageLabel = "Major Revision (R1)"
-        draftDeadlineDate = Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date()
+        draftEventDate = Date()
+        draftManuscriptID = ""
+        draftReviewScores = ""
         draftNotes = ""
+
+        if let editWorkID = store.editingWorkIDForNewEvent,
+           let work = store.researchWorks.first(where: { $0.id == editWorkID }) {
+            draftWorkMode = 1
+            draftSelectedWorkID = work.id
+            draftPaperTitle = work.title
+            draftEventKind = Self.suggestedNextEventKind(after: work.latestEvent?.kind)
+            draftHasNextDeadline = draftEventKind.expectsFollowUpDeadline
+            if let preDDL = store.prefilledTargetDeadline, preDDL > Date() {
+                draftDeadlineDate = preDDL
+            } else {
+                draftDeadlineDate = Calendar.current.date(byAdding: .day, value: draftEventKind.defaultFollowUpDays, to: Date()) ?? Date()
+            }
+        } else {
+            draftWorkMode = 0
+            draftSelectedWorkID = store.researchWorks.first(where: { !$0.isArchived })?.id ?? ""
+            draftPaperTitle = ""
+            draftEventKind = .drafting
+            draftHasNextDeadline = true
+            if let preDDL = store.prefilledTargetDeadline, preDDL > Date() {
+                draftDeadlineDate = preDDL
+            } else if let sug = store.suggestedDeadline(forVenueAbbr: draftVenueAbbr), sug > Date() {
+                draftDeadlineDate = sug
+            } else {
+                draftDeadlineDate = Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date()
+            }
+        }
+    }
+
+    private static func suggestedNextEventKind(after previous: SubmissionEventKind?) -> SubmissionEventKind {
+        guard let previous else { return .submitted }
+        switch previous {
+        case .drafting: return .submitted
+        case .abstractRegistered: return .submitted
+        case .submitted: return .rebuttalSubmitted
+        case .rebuttalSubmitted: return .accepted
+        case .majorRevision, .minorRevision: return .revisionSubmitted
+        case .revisionSubmitted: return .accepted
+        case .rejected, .withdrawn: return .submitted
+        case .accepted: return .cameraReady
+        case .cameraReady: return .cameraReady
+        }
     }
 
     public func focusWindowForTextInput() {

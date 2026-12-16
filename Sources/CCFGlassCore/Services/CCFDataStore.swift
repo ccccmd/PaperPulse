@@ -16,7 +16,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Sendable {
         case .notifications: return "放榜 & Rebuttal"
         case .conferences: return "CCF 会议截稿"
         case .journals: return "核心期刊 & 特刊"
-        case .revisions: return "在投 & 返修节点"
+        case .revisions: return "我的工作 & 投稿历程"
         }
     }
 
@@ -41,9 +41,11 @@ public final class CCFDataStore: ObservableObject {
     @Published public var pinnedItem: TrackedDisplayItem?
     @Published public var searchText: String = ""
     @Published public var isShowingAddRevision: Bool = false
+    @Published public var editingWorkIDForNewEvent: String?
     @Published public var prefilledRevisionVenue: String = ""
     @Published public var prefilledRevisionDomain: CCFDomain = .SE
     @Published public var prefilledRevisionRank: CCFRank = .A
+    @Published public var prefilledTargetDeadline: Date?
     @Published public var isShowingSettings: Bool = false
     @Published public var isShowingDomainPopover: Bool = false
 
@@ -51,6 +53,12 @@ public final class CCFDataStore: ObservableObject {
     @Published public var preferences: UserPreferences {
         didSet {
             service.saveJSON(preferences, fileName: "user_preferences.json")
+            recomputeAll()
+        }
+    }
+    @Published public var researchWorks: [ResearchWorkProject] {
+        didSet {
+            service.saveJSON(researchWorks, fileName: "research_works.json")
             recomputeAll()
         }
     }
@@ -103,7 +111,17 @@ public final class CCFDataStore: ObservableObject {
         self.service = service
         self.snapshot = service.loadInitialSnapshot()
         self.preferences = service.loadUserFile(UserPreferences.self, fileName: "user_preferences.json") ?? UserPreferences()
-        self.revisionTasks = service.loadUserFile([CustomRevisionTask].self, fileName: "custom_revisions.json") ?? []
+        let loadedLegacy = service.loadUserFile([CustomRevisionTask].self, fileName: "custom_revisions.json") ?? []
+        self.revisionTasks = loadedLegacy
+        if let savedWorks = service.loadUserFile([ResearchWorkProject].self, fileName: "research_works.json") {
+            self.researchWorks = savedWorks
+        } else if !loadedLegacy.isEmpty {
+            let migrated = loadedLegacy.map { ResearchWorkProject.migrate(from: $0) }
+            self.researchWorks = migrated
+            service.saveJSON(migrated, fileName: "research_works.json")
+        } else {
+            self.researchWorks = []
+        }
         self.diffNotices = service.loadUserFile([FeedDiffNotice].self, fileName: "feed_diffs.json") ?? []
         self.activeSprint = service.loadUserFile(ActiveSprintConfig.self, fileName: "active_sprint.json")
 
@@ -168,21 +186,36 @@ public final class CCFDataStore: ObservableObject {
         QuickCommandParser.parse(searchText, venueCatalog: allVenueSuggestions, now: now)
     }
 
-    /// 执行搜索框中的一句话快捷创建指令
+    /// 执行搜索框中的一句话快捷创建指令（直接创建或追加至同名科研工作投稿历程）
     @discardableResult
     public func executeQuickCommandIfPresent() -> Bool {
         guard let cmd = liveQuickCommandPreview else { return false }
-        let task = CustomRevisionTask(
-            title: cmd.note.isEmpty ? "\(cmd.venueAbbr) \(cmd.stageLabel)" : cmd.note,
+        let inferredKind: SubmissionEventKind
+        let lowerStage = cmd.stageLabel.lowercased()
+        if lowerStage.contains("minor") || lowerStage.contains("小修") {
+            inferredKind = .minorRevision
+        } else if lowerStage.contains("camera") || lowerStage.contains("终稿") {
+            inferredKind = .accepted
+        } else if lowerStage.contains("特刊") {
+            inferredKind = .drafting
+        } else {
+            inferredKind = .majorRevision
+        }
+
+        let workTitle = cmd.note.isEmpty ? "\(cmd.venueAbbr) 在投工作" : cmd.note
+        createResearchWork(
+            title: workTitle,
             venueAbbr: cmd.venueAbbr,
             domain: cmd.domain,
             rank: cmd.rank,
-            stageLabel: cmd.stageLabel,
-            deadline: cmd.deadline,
-            notes: cmd.note
+            initialKind: inferredKind,
+            eventDate: Date(),
+            manuscriptID: nil,
+            reviewScores: nil,
+            note: cmd.stageLabel,
+            nextDeadline: cmd.deadline
         )
         searchText = ""
-        addRevisionTask(task)
         return true
     }
 
@@ -322,13 +355,155 @@ public final class CCFDataStore: ObservableObject {
     }
 
     public func addRevisionTask(_ task: CustomRevisionTask) {
-        revisionTasks.append(task)
+        let migrated = ResearchWorkProject.migrate(from: task)
+        researchWorks.insert(migrated, at: 0)
         expandedSections.insert(.revisions)
-        showToast("已添加返修/投稿监控：\(task.venueAbbr)")
+        showToast("已创建科研工作历程：\(task.venueAbbr)")
         Task { await scheduleSystemNotifications() }
     }
 
+    // MARK: - Research Work & Submission Journey Lifecycle Management
+
+    /// 查找某个会议或特刊在当前库中的真实截稿时间，供新建/转投工作时自动预填
+    public func suggestedDeadline(forVenueAbbr abbr: String) -> Date? {
+        let clean = abbr.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return nil }
+        if let conf = conferenceItems.first(where: { $0.abbr.caseInsensitiveCompare(clean) == .orderedSame }),
+           let ddl = conf.targetDate {
+            return ddl
+        }
+        if let si = specialIssueItems.first(where: { $0.abbr.caseInsensitiveCompare(clean) == .orderedSame }),
+           let ddl = si.targetDate {
+            return ddl
+        }
+        return nil
+    }
+
+    @discardableResult
+    public func createResearchWork(
+        title: String,
+        venueAbbr: String,
+        domain: CCFDomain,
+        rank: CCFRank,
+        initialKind: SubmissionEventKind,
+        eventDate: Date = Date(),
+        manuscriptID: String? = nil,
+        reviewScores: String? = nil,
+        note: String = "",
+        nextDeadline: Date? = nil
+    ) -> ResearchWorkProject {
+        let event = SubmissionJourneyEvent(
+            kind: initialKind,
+            timestamp: eventDate,
+            venueAbbr: venueAbbr,
+            rank: rank,
+            manuscriptID: nonEmpty(manuscriptID),
+            reviewScores: nonEmpty(reviewScores),
+            note: note
+        )
+        let work = ResearchWorkProject(
+            title: title,
+            currentVenueAbbr: venueAbbr,
+            domain: domain,
+            currentRank: rank,
+            nextDeadline: nextDeadline,
+            createdAt: eventDate,
+            isArchived: false,
+            events: [event]
+        )
+        researchWorks.insert(work, at: 0)
+        expandedSections.insert(.revisions)
+        if let item = personalRevisionItems.first(where: { $0.workProject?.id == work.id }) {
+            pinnedItem = item
+        }
+        showToast("✍️ 已建立工作档案：\(title)")
+        Task { await scheduleSystemNotifications() }
+        return work
+    }
+
+    public func appendJourneyEvent(
+        toWorkID workID: String,
+        kind: SubmissionEventKind,
+        eventDate: Date = Date(),
+        venueAbbr: String,
+        rank: CCFRank,
+        manuscriptID: String? = nil,
+        reviewScores: String? = nil,
+        note: String = "",
+        nextDeadline: Date? = nil
+    ) {
+        guard let idx = researchWorks.firstIndex(where: { $0.id == workID }) else { return }
+        var updated = researchWorks[idx]
+        let newEvent = SubmissionJourneyEvent(
+            kind: kind,
+            timestamp: eventDate,
+            venueAbbr: venueAbbr,
+            rank: rank,
+            manuscriptID: nonEmpty(manuscriptID),
+            reviewScores: nonEmpty(reviewScores),
+            note: note
+        )
+        updated.events.append(newEvent)
+        updated.currentVenueAbbr = venueAbbr
+        updated.currentRank = rank
+
+        // Update active deadline: clear previous deadline once submitted/cameraReady, or apply newly specified deadline
+        if let nextDeadline {
+            updated.nextDeadline = nextDeadline
+        } else if !kind.expectsFollowUpDeadline {
+            updated.nextDeadline = nil
+        }
+
+        researchWorks[idx] = updated
+        if let refreshedItem = personalRevisionItems.first(where: { $0.workProject?.id == workID }) {
+            pinnedItem = refreshedItem
+        }
+        let toastMsg = kind == .accepted
+            ? "🎉 恭喜录用！已记入《\(updated.title)》历程"
+            : "已记录新进展：\(venueAbbr) · \(kind.label)"
+        showToast(toastMsg)
+        Task { await scheduleSystemNotifications() }
+    }
+
+    public func deleteJourneyEvent(workID: String, eventID: String) {
+        guard let idx = researchWorks.firstIndex(where: { $0.id == workID }) else { return }
+        var updated = researchWorks[idx]
+        guard updated.events.count > 1 else {
+            showToast("至少保留一条初始历程记录，如需移除请删除整个工作")
+            return
+        }
+        updated.events.removeAll { $0.id == eventID }
+        if let latest = updated.latestEvent {
+            updated.currentVenueAbbr = latest.venueAbbr
+            updated.currentRank = latest.rank
+        }
+        researchWorks[idx] = updated
+        if let refreshedItem = personalRevisionItems.first(where: { $0.workProject?.id == workID }) {
+            pinnedItem = refreshedItem
+        }
+    }
+
+    public func toggleWorkArchived(_ workID: String) {
+        guard let idx = researchWorks.firstIndex(where: { $0.id == workID }) else { return }
+        researchWorks[idx].isArchived.toggle()
+        if researchWorks[idx].isArchived && pinnedItem?.workProject?.id == workID {
+            pinnedItem = nil
+        }
+    }
+
+    public func deleteResearchWork(_ workID: String) {
+        researchWorks.removeAll { $0.id == workID }
+        if pinnedItem?.workProject?.id == workID {
+            pinnedItem = nil
+        }
+        showToast("已删除该科研工作档案")
+    }
+
     public func toggleRevisionCompleted(_ id: String) {
+        if researchWorks.contains(where: { $0.id == id }) {
+            toggleWorkArchived(id)
+            return
+        }
         guard let idx = revisionTasks.firstIndex(where: { $0.id == id }) else { return }
         revisionTasks[idx].isCompleted.toggle()
         if pinnedItem?.revisionTask?.id == id {
@@ -337,26 +512,53 @@ public final class CCFDataStore: ObservableObject {
     }
 
     public func deleteRevisionTask(_ id: String) {
+        if researchWorks.contains(where: { $0.id == id }) {
+            deleteResearchWork(id)
+            return
+        }
         revisionTasks.removeAll { $0.id == id }
         if pinnedItem?.revisionTask?.id == id {
             pinnedItem = nil
         }
-        showToast("已移除该返修节点")
+        showToast("已移除该节点")
     }
 
-    public func openQuickAddRevision(for item: TrackedDisplayItem? = nil) {
-        if let item {
-            prefilledRevisionVenue = item.abbr
-            prefilledRevisionDomain = item.domain
-            prefilledRevisionRank = item.rank
+    /// 打开新建科研工作 或 为现有工作记录新投稿进展的玻璃面板
+    public func openQuickAddRevision(for item: TrackedDisplayItem? = nil, appendToWorkID: String? = nil) {
+        editingWorkIDForNewEvent = appendToWorkID
+        if let workID = appendToWorkID,
+           let work = researchWorks.first(where: { $0.id == workID }) {
+            prefilledRevisionVenue = item?.abbr ?? work.currentVenueAbbr
+            prefilledRevisionDomain = item?.domain ?? work.domain
+            prefilledRevisionRank = item?.rank ?? work.currentRank
+            prefilledTargetDeadline = item?.targetDate
+        } else if let item {
+            if let work = item.workProject {
+                editingWorkIDForNewEvent = work.id
+                prefilledRevisionVenue = work.currentVenueAbbr
+                prefilledRevisionDomain = work.domain
+                prefilledRevisionRank = work.currentRank
+                prefilledTargetDeadline = work.nextDeadline
+            } else {
+                prefilledRevisionVenue = item.abbr
+                prefilledRevisionDomain = item.domain
+                prefilledRevisionRank = item.rank
+                prefilledTargetDeadline = item.targetDate
+            }
         } else {
-            prefilledRevisionVenue = "TOSEM"
+            prefilledRevisionVenue = "ICSE"
             prefilledRevisionDomain = .SE
             prefilledRevisionRank = .A
+            prefilledTargetDeadline = suggestedDeadline(forVenueAbbr: "ICSE")
         }
         isExpanded = true
         isShowingSettings = false
         isShowingAddRevision = true
+    }
+
+    private func nonEmpty(_ raw: String?) -> String? {
+        guard let t = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+        return t
     }
 
     public func markAllDiffNoticesRead() {
@@ -498,38 +700,52 @@ public final class CCFDataStore: ObservableObject {
             )
         }
 
-        // Build Personal Revision items
-        let allRevs: [TrackedDisplayItem] = revisionTasks
-            .filter { !$0.isCompleted }
-            .sorted { $0.deadline < $1.deadline }
-            .map { task in
+        // Build Personal Research Work & Submission Journey items
+        let allRevs: [TrackedDisplayItem] = researchWorks
+            .filter { !$0.isArchived }
+            .sorted { a, b in
+                switch (a.nextDeadline, b.nextDeadline) {
+                case let (da?, db?):
+                    return da < db
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                case (nil, nil):
+                    let ta = a.latestEvent?.timestamp ?? a.createdAt
+                    let tb = b.latestEvent?.timestamp ?? b.createdAt
+                    return ta > tb
+                }
+            }
+            .map { work in
                 TrackedDisplayItem(
-                    id: "rev-\(task.id)",
-                    watchKey: "rev:\(task.id)",
+                    id: "work-\(work.id)",
+                    watchKey: "work:\(work.id)",
                     category: .personalRevision,
-                    abbr: task.venueAbbr,
-                    fullName: task.title,
+                    abbr: work.currentVenueAbbr,
+                    fullName: work.title,
                     yearLabel: nil,
-                    domain: task.domain,
-                    rank: task.rank,
+                    domain: work.domain,
+                    rank: work.currentRank,
                     coreRank: nil,
                     thcplRank: nil,
                     milestoneKind: .personalRevision,
-                    roundComment: task.stageLabel,
-                    targetDate: task.deadline,
+                    roundComment: work.currentStatusText,
+                    targetDate: work.nextDeadline,
                     rawTimezone: TimeZone.current.identifier,
                     place: nil,
                     dateRangeText: nil,
-                    link: task.portalURL ?? "https://ccfddl.com/",
-                    cfpLink: task.portalURL,
+                    link: "https://ccfddl.com/",
+                    cfpLink: nil,
                     publisher: nil,
-                    journalFirstNote: task.notes.isEmpty ? nil : task.notes,
-                    cycleNote: task.stageLabel,
+                    journalFirstNote: work.latestEvent?.note,
+                    cycleNote: work.venueTrailSummary,
                     isExtended: false,
                     stages: [],
                     acceptanceHistory: [],
                     openSpecialIssues: [],
-                    revisionTask: task
+                    revisionTask: nil,
+                    workProject: work
                 )
             }
 
@@ -600,11 +816,11 @@ public final class CCFDataStore: ObservableObject {
         self.coreJournalItems = filteredJournals
         self.personalRevisionItems = filteredRevs
 
-        // Overview combines: Personal Revisions + Watched active items + Urgent (< 21 days) items
+        // Overview combines: Personal Research Works with active deadlines + Watched active items + Urgent (< 21 days) items
         var overviewPool: [TrackedDisplayItem] = []
         var seenIDs = Set<String>()
 
-        for rev in filteredRevs where seenIDs.insert(rev.id).inserted {
+        for rev in filteredRevs where rev.targetDate != nil && seenIDs.insert(rev.id).inserted {
             overviewPool.append(rev)
         }
         for item in (filteredConfs + filteredNotifs + filteredSIs) {

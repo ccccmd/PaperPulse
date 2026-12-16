@@ -368,6 +368,7 @@ public struct TrackedDisplayItem: Identifiable, Equatable, Sendable {
     public let acceptanceHistory: [AcceptanceYearPoint]
     public let openSpecialIssues: [SpecialIssueNotice]
     public let revisionTask: CustomRevisionTask?
+    public let workProject: ResearchWorkProject?
 
     public init(
         id: String,
@@ -395,7 +396,8 @@ public struct TrackedDisplayItem: Identifiable, Equatable, Sendable {
         stages: [LifecycleStagePoint],
         acceptanceHistory: [AcceptanceYearPoint],
         openSpecialIssues: [SpecialIssueNotice],
-        revisionTask: CustomRevisionTask?
+        revisionTask: CustomRevisionTask?,
+        workProject: ResearchWorkProject? = nil
     ) {
         self.id = id
         self.watchKey = watchKey
@@ -423,6 +425,7 @@ public struct TrackedDisplayItem: Identifiable, Equatable, Sendable {
         self.acceptanceHistory = acceptanceHistory
         self.openSpecialIssues = openSpecialIssues
         self.revisionTask = revisionTask
+        self.workProject = workProject
     }
 
     public static func == (lhs: TrackedDisplayItem, rhs: TrackedDisplayItem) -> Bool {
@@ -430,6 +433,7 @@ public struct TrackedDisplayItem: Identifiable, Equatable, Sendable {
         lhs.targetDate == rhs.targetDate &&
         lhs.milestoneKind == rhs.milestoneKind &&
         lhs.isExtended == rhs.isExtended &&
-        lhs.revisionTask == rhs.revisionTask
+        lhs.revisionTask == rhs.revisionTask &&
+        lhs.workProject == rhs.workProject
     }
 }

@@ -52,6 +52,8 @@ public struct FloatingDetailCardView: View {
 
                 if !item.acceptanceHistory.isEmpty {
                     acceptanceSparklineChart
+                } else if let work = item.workProject {
+                    workJourneyTimelineBlock(work)
                 } else if item.category == .coreJournal || item.category == .specialIssueAndJF {
                     journalDetailsBlock
                 } else if let rev = item.revisionTask {
@@ -62,6 +64,24 @@ public struct FloatingDetailCardView: View {
                 let relayInfo = store.relayRecommendations(for: item)
                 if !relayInfo.relays.isEmpty {
                     resubmissionRelayStrip(anchorLabel: relayInfo.anchorLabel, relays: relayInfo.relays)
+                }
+
+                // Quick linkage from any Conference card to Personal Research Work Journey
+                if !isStaticShareRender && (item.category == .conferenceSubmission || item.category == .specialIssueAndJF) {
+                    Button {
+                        HapticEngine.subtleTick()
+                        store.openQuickAddRevision(for: item)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "plus.circle.fill")
+                            Text(store.researchWorks.isEmpty ? "新建工作并投递此会议/特刊" : "投递 / 将已有工作转投至此")
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(GlassTheme.emerald)
+                    }
+                    .buttonStyle(.plain)
                 }
 
                 Divider()
@@ -175,7 +195,8 @@ public struct FloatingDetailCardView: View {
 
                     Spacer(minLength: 4)
 
-                    Text(item.milestoneKind.label)
+                    let pillText = item.workProject?.currentStatusText ?? item.milestoneKind.label
+                    Text(pillText)
                         .font(.system(size: 10, weight: .bold))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -188,11 +209,19 @@ public struct FloatingDetailCardView: View {
                         )
                 }
 
-                Text("北京时间 \(DeadlineTimeEngine.formatLocalDeadline(target)) · 原始 \(item.rawTimezone ?? "AoE")")
-                    .font(.system(size: 10.8, weight: .medium).monospacedDigit())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.88)
-                    .foregroundStyle(GlassTheme.textSecondary)
+                if let work = item.workProject {
+                    Text("截止 \(DeadlineTimeEngine.formatLocalDeadline(target)) · 历时 \(work.elapsedDays(to: store.now)) 天")
+                        .font(.system(size: 10.8, weight: .medium).monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.88)
+                        .foregroundStyle(GlassTheme.textSecondary)
+                } else {
+                    Text("北京时间 \(DeadlineTimeEngine.formatLocalDeadline(target)) · 原始 \(item.rawTimezone ?? "AoE")")
+                        .font(.system(size: 10.8, weight: .medium).monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.88)
+                        .foregroundStyle(GlassTheme.textSecondary)
+                }
 
                 if let place = item.place, !place.isEmpty {
                     HStack(spacing: 4) {
@@ -204,6 +233,28 @@ public struct FloatingDetailCardView: View {
                     }
                     .foregroundStyle(GlassTheme.textMuted)
                 }
+            } else if let work = item.workProject {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(work.isAccepted ? "论文已正式录用" : work.currentStatusText)
+                        .font(.system(size: 21, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(work.isAccepted ? GlassTheme.emerald : Color.white)
+                    Spacer(minLength: 4)
+                    Text("历时 \(work.elapsedDays(to: store.now)) 天")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded).monospacedDigit())
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(GlassTheme.emerald)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(GlassTheme.emerald.opacity(0.15)))
+                }
+                Text("流转轨迹：\(work.venueTrailSummary) · 已记录 \(work.events.count) 个里程碑")
+                    .font(.system(size: 10.8, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(GlassTheme.textSecondary)
             } else {
                 HStack(alignment: .firstTextBaseline) {
                     Text("常年滚动投稿")
@@ -603,6 +654,244 @@ public struct FloatingDetailCardView: View {
                 .buttonStyle(.plain)
             }
         }
+    }
+
+    // MARK: - Research Work Multi-Stage Submission Journey Timeline
+
+    private func workJourneyTimelineBlock(_ work: ResearchWorkProject) -> some View {
+        let maskPersonal = !isStaticShareRender && store.isPrivacyMaskActive
+        let events = work.chronologicalEvents
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(GlassTheme.emerald)
+                Text("投稿全历程档案 (\(work.venueTrailSummary))")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(GlassTheme.textSecondary)
+                Spacer(minLength: 4)
+                Text("\(events.count) 步")
+                    .font(.system(size: 9.5, weight: .bold, design: .rounded).monospacedDigit())
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(GlassTheme.emerald)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(GlassTheme.emerald.opacity(0.14)))
+            }
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(events.enumerated()), id: \.element.id) { idx, ev in
+                        journeyEventNodeRow(
+                            event: ev,
+                            workID: work.id,
+                            isFirst: idx == 0,
+                            isLast: idx == events.count - 1,
+                            canDelete: events.count > 1 && !isStaticShareRender,
+                            maskPersonal: maskPersonal
+                        )
+                    }
+                }
+            }
+            .frame(maxHeight: isStaticShareRender ? 300 : 238)
+            .padding(9)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(Color.black.opacity(0.24))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.8)
+                    )
+            )
+
+            if !isStaticShareRender {
+                HStack(spacing: 6) {
+                    Button {
+                        HapticEngine.subtleTick()
+                        store.openQuickAddRevision(appendToWorkID: work.id)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus.circle.fill")
+                            Text("记录新进展 / 转投")
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .font(.system(size: 10.8, weight: .bold))
+                        .foregroundStyle(Color(red: 0.04, green: 0.14, blue: 0.06))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .background(Capsule().fill(GlassTheme.emerald))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        HapticEngine.alignmentClick()
+                        store.toggleWorkArchived(work.id)
+                        store.showToast("已归档《\(work.title)》")
+                    } label: {
+                        Text("归档完结")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(GlassTheme.textSecondary)
+                            .padding(.horizontal, 8.5)
+                            .padding(.vertical, 5.5)
+                            .background(Capsule().fill(Color.white.opacity(0.07)))
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Button {
+                        store.deleteResearchWork(work.id)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(GlassTheme.urgentCoral)
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(GlassTheme.urgentCoral.opacity(0.13)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("删除该工作档案")
+                }
+            }
+        }
+    }
+
+    private func journeyEventNodeRow(
+        event: SubmissionJourneyEvent,
+        workID: String,
+        isFirst: Bool,
+        isLast: Bool,
+        canDelete: Bool,
+        maskPersonal: Bool
+    ) -> some View {
+        let nodeColor = eventAccentColor(event.kind)
+
+        return HStack(alignment: .top, spacing: 8) {
+            // Left Vertical Optical Connector & Node Dot
+            VStack(spacing: 0) {
+                Rectangle()
+                    .fill(isFirst ? Color.clear : Color.white.opacity(0.16))
+                    .frame(width: 1.2, height: 5)
+
+                ZStack {
+                    Circle()
+                        .fill(nodeColor.opacity(isLast ? 0.26 : 0.14))
+                        .frame(width: 16, height: 16)
+                    Image(systemName: event.kind.symbolName)
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(nodeColor)
+                }
+
+                if !isLast {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.16))
+                        .frame(width: 1.2)
+                        .frame(maxHeight: .infinity)
+                }
+            }
+            .frame(width: 16)
+
+            // Right Event Details
+            VStack(alignment: .leading, spacing: 2.5) {
+                HStack(spacing: 4.5) {
+                    CCFRankBadge(rank: event.rank)
+                    Text(event.venueAbbr)
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(GlassTheme.textPrimary)
+
+                    Text(event.kind.label)
+                        .font(.system(size: 10.2, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(nodeColor)
+
+                    Spacer(minLength: 2)
+
+                    Text(shortYearMonthDay(event.timestamp))
+                        .font(.system(size: 9.5, weight: .regular, design: .rounded).monospacedDigit())
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(GlassTheme.textMuted)
+
+                    if canDelete {
+                        Button {
+                            store.deleteJourneyEvent(workID: workID, eventID: event.id)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(GlassTheme.textMuted)
+                        }
+                        .buttonStyle(.plain)
+                        .help("移除此条记录")
+                    }
+                }
+
+                if !maskPersonal {
+                    if event.manuscriptID != nil || event.reviewScores != nil {
+                        HStack(spacing: 5) {
+                            if let mid = event.manuscriptID, !mid.isEmpty {
+                                Text("稿号 \(mid)")
+                                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .foregroundStyle(GlassTheme.textSecondary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.06)))
+                            }
+                            if let sc = event.reviewScores, !sc.isEmpty {
+                                Text("审稿 \(sc)")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .foregroundStyle(GlassTheme.lockAmber)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(RoundedRectangle(cornerRadius: 4).fill(GlassTheme.lockAmber.opacity(0.12)))
+                            }
+                        }
+                    }
+
+                    if !event.note.isEmpty {
+                        Text(event.note)
+                            .font(.system(size: 10))
+                            .foregroundStyle(GlassTheme.textSecondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .padding(.bottom, isLast ? 2 : 8)
+        }
+    }
+
+    private func eventAccentColor(_ kind: SubmissionEventKind) -> Color {
+        switch kind {
+        case .accepted, .cameraReady:
+            return GlassTheme.emerald
+        case .majorRevision, .minorRevision:
+            return GlassTheme.lockAmber
+        case .rejected, .withdrawn:
+            return GlassTheme.rankCCyan
+        case .submitted, .rebuttalSubmitted, .revisionSubmitted:
+            return Color.white.opacity(0.92)
+        case .drafting, .abstractRegistered:
+            return GlassTheme.textSecondary
+        }
+    }
+
+    private func shortYearMonthDay(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yy/MM/dd"
+        return f.string(from: date)
     }
 
     private func revisionDetailsBlock(_ rev: CustomRevisionTask) -> some View {

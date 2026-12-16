@@ -1023,11 +1023,26 @@ public struct ExpandedSidebarView: View {
                             )
                     )
                 } else {
-                    Text("滚动")
-                        .font(.system(size: 10, weight: .medium))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(GlassTheme.textMuted)
+                    // Status pill when work is under review / accepted without an active countdown
+                    if let work = item.workProject {
+                        Text(work.currentStatusText)
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(work.isAccepted ? GlassTheme.emerald : GlassTheme.rankCCyan)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill((work.isAccepted ? GlassTheme.emerald : GlassTheme.rankCCyan).opacity(0.14))
+                            )
+                    } else {
+                        Text("滚动")
+                            .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(GlassTheme.textMuted)
+                    }
                 }
             }
             .padding(.horizontal, 8)
@@ -1096,6 +1111,10 @@ public struct ExpandedSidebarView: View {
             }
             return "\(item.domain.shortName) · \(item.publisher ?? "核心期刊")"
         case .personalRevision:
+            if let work = item.workProject {
+                let trailInfo = work.venueTrail.count > 1 ? "[\(work.venueTrailSummary)] " : ""
+                return "\(work.currentStatusText) · \(trailInfo)\(work.title)"
+            }
             return "\(item.roundComment ?? "返修") · \(item.fullName)"
         }
     }
@@ -1188,8 +1207,10 @@ public struct ExpandedSidebarView: View {
                 Image(systemName: "plus.circle.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(GlassTheme.emerald)
-                Text("新增在投论文 / 期刊返修截止日")
+                Text("新建科研工作 / 记录投稿进展")
                     .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(GlassTheme.textPrimary)
                 Spacer()
             }
@@ -1208,7 +1229,7 @@ public struct ExpandedSidebarView: View {
     }
 
     private func emptySectionHint(for section: SidebarSection) -> some View {
-        Text(section == .revisions ? "暂无在投返修记录，也可在顶部搜索框输入 + tosem r1 45d 一键创建" : "当前筛选条件下暂无匹配条目")
+        Text(section == .revisions ? "点击上方新建你的某项科研工作，完整记录初投、Rebuttal、转投、返修到录用的每一步历程" : "当前筛选条件下暂无匹配条目")
             .font(.system(size: 10.5))
             .foregroundStyle(GlassTheme.textMuted)
             .padding(.horizontal, 8)

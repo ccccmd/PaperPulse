@@ -230,6 +230,68 @@ struct CCFGlassTestRunner {
                   "Ambient Micro-Ring computes progress (\(String(format: "%.2f", ring.progress))) and label (\(ring.microText))")
         }
 
+        // 10. Research Work Multi-Venue Submission Journey & Legacy Migration
+        let legacyTask = CustomRevisionTask(
+            title: "Agentic Program Repair",
+            venueAbbr: "TOSEM",
+            domain: .SE,
+            rank: .A,
+            stageLabel: "Major Revision (R1)",
+            deadline: now.addingTimeInterval(30 * 86400),
+            notes: "需补充 RQ3"
+        )
+        let migratedWork = ResearchWorkProject.migrate(from: legacyTask)
+        check(migratedWork.title == "Agentic Program Repair" && migratedWork.latestEvent?.kind == .majorRevision,
+              "Legacy CustomRevisionTask migrates losslessly into ResearchWorkProject")
+
+        var journeyWork = ResearchWorkProject(
+            title: "LLM4FL: Fault Localization",
+            currentVenueAbbr: "ICSE",
+            domain: .SE,
+            currentRank: .A,
+            createdAt: now.addingTimeInterval(-120 * 86400),
+            events: [
+                SubmissionJourneyEvent(
+                    kind: .submitted,
+                    timestamp: now.addingTimeInterval(-110 * 86400),
+                    venueAbbr: "ICSE",
+                    rank: .A,
+                    manuscriptID: "#1402",
+                    note: "Research Track 初稿投递"
+                ),
+                SubmissionJourneyEvent(
+                    kind: .rejected,
+                    timestamp: now.addingTimeInterval(-40 * 86400),
+                    venueAbbr: "ICSE",
+                    rank: .A,
+                    reviewScores: "WA / WR / R",
+                    note: "Reviewer 2 建议补充 Defects4J V2 对比"
+                ),
+                SubmissionJourneyEvent(
+                    kind: .submitted,
+                    timestamp: now.addingTimeInterval(-15 * 86400),
+                    venueAbbr: "TOSEM",
+                    rank: .A,
+                    manuscriptID: "TOSEM-2026-089",
+                    note: "重构实验后转投 TOSEM"
+                ),
+                SubmissionJourneyEvent(
+                    kind: .accepted,
+                    timestamp: now,
+                    venueAbbr: "TOSEM",
+                    rank: .A,
+                    note: "正式录用"
+                )
+            ]
+        )
+        journeyWork.currentVenueAbbr = "TOSEM"
+        check(journeyWork.venueTrailSummary == "ICSE ➔ TOSEM",
+              "Venue trail captures cross-venue transfer path (got \(journeyWork.venueTrailSummary))")
+        check(journeyWork.isAccepted && journeyWork.currentStatusText == "已录用 🎉",
+              "Accepted state and celebration status badge resolve accurately")
+        check(journeyWork.elapsedDays(to: now) >= 110,
+              "Elapsed days tracks full research lifecycle span")
+
         print("=== Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 {
             exit(1)

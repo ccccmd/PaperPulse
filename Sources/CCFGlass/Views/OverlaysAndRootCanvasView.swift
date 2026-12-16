@@ -89,21 +89,14 @@ public struct RootDesktopGlassCanvasView: View {
     }
 }
 
-// MARK: - Add Personal Revision / Submission Milestone Glass Overlay
+// MARK: - Research Work & Multi-Stage Submission Journey Glass Form Overlay
 
 public struct AddRevisionOverlayView: View {
     @ObservedObject public var store: CCFDataStore
     @ObservedObject public var interactionState: PanelInteractionState
 
     private let venuePresets = [
-        "TOSEM", "TSE", "ESE (EMSE)", "JSS", "IST", "ASE", "ICSE", "FSE", "TPAMI", "TDSC"
-    ]
-    private let stagePresets = [
-        "Major Revision (R1)",
-        "Minor Revision (R2)",
-        "Camera Ready 终稿",
-        "Journal 特刊投稿",
-        "Artifact Evaluation"
+        "ICSE", "FSE", "ASE", "ISSTA", "TOSEM", "TSE", "ESE (EMSE)", "JSS", "IST", "TPAMI"
     ]
 
     public init(store: CCFDataStore, interactionState: PanelInteractionState) {
@@ -111,16 +104,31 @@ public struct AddRevisionOverlayView: View {
         self.interactionState = interactionState
     }
 
+    private var activeWorks: [ResearchWorkProject] {
+        store.researchWorks.filter { !$0.isArchived }
+    }
+
+    private var isAppendingMode: Bool {
+        interactionState.draftWorkMode == 1 && !activeWorks.isEmpty
+    }
+
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack {
-                Label("新增在投 / 返修截止日", systemImage: "pencil.and.outline")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundStyle(GlassTheme.textPrimary)
+                Label(
+                    isAppendingMode ? "记录工作新进展 / 转投" : "新建科研工作投稿档案",
+                    systemImage: isAppendingMode ? "point.topleft.down.curvedto.point.bottomright.up" : "doc.badge.plus"
+                )
+                .font(.system(size: 13.8, weight: .bold, design: .rounded))
+                .lineLimit(1)
+                .foregroundStyle(GlassTheme.textPrimary)
+
                 Spacer()
+
                 Button {
                     withAnimation(.easeOut(duration: 0.18)) {
                         store.isShowingAddRevision = false
+                        store.editingWorkIDForNewEvent = nil
                     }
                 } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -130,13 +138,27 @@ public struct AddRevisionOverlayView: View {
                 .buttonStyle(.plain)
             }
 
+            // Mode Switcher if user already has active works ("+ 新建科研工作" vs "➔ 已有工作追加进展/转投")
+            if !activeWorks.isEmpty {
+                HStack(spacing: 6) {
+                    modeTabButton(title: "新建科研工作", mode: 0)
+                    modeTabButton(title: "已有工作新进展/转投", mode: 1)
+                }
+            }
+
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 11) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if isAppendingMode {
+                        existingWorkPickerSection
+                    } else {
+                        titleInputSection
+                    }
+
+                    eventKindPickerSection
                     venueInputSection
-                    titleInputSection
                     rankSelectorSection
-                    stageSelectorSection
-                    dateSelectorSection
+                    reviewMetadataSection
+                    nextDeadlineSection
                     notesInputSection
                 }
             }
@@ -151,11 +173,140 @@ public struct AddRevisionOverlayView: View {
         }
     }
 
-    private var venueInputSection: some View {
-        fieldGroup(label: "目标期刊 / 会议简称") {
-            TextField("例如 TOSEM / TSE / EMSE / ICSE", text: $interactionState.draftVenueAbbr)
+    private func modeTabButton(title: String, mode: Int) -> some View {
+        let selected = interactionState.draftWorkMode == mode
+        return Button {
+            HapticEngine.subtleTick()
+            interactionState.draftWorkMode = mode
+            if mode == 1, interactionState.draftSelectedWorkID.isEmpty, let first = activeWorks.first {
+                interactionState.draftSelectedWorkID = first.id
+            }
+        } label: {
+            Text(title)
+                .font(.system(size: 11, weight: selected ? .bold : .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.9)
+                .foregroundStyle(selected ? GlassTheme.emerald : GlassTheme.textSecondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 5.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(selected ? GlassTheme.emerald.opacity(0.16) : Color.white.opacity(0.05))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(
+                                    selected ? GlassTheme.emerald.opacity(0.45) : Color.white.opacity(0.12),
+                                    lineWidth: 0.8
+                                )
+                        )
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var existingWorkPickerSection: some View {
+        fieldGroup(label: "选择要推进的科研工作") {
+            VStack(spacing: 4) {
+                ForEach(activeWorks) { work in
+                    let selected = interactionState.draftSelectedWorkID == work.id
+                    Button {
+                        interactionState.draftSelectedWorkID = work.id
+                        if store.editingWorkIDForNewEvent != nil {
+                            interactionState.draftVenueAbbr = work.currentVenueAbbr
+                            interactionState.draftRank = work.currentRank
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                                .font(.system(size: 11))
+                                .foregroundStyle(selected ? GlassTheme.emerald : GlassTheme.textMuted)
+                            Text(work.title)
+                                .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                                .lineLimit(1)
+                                .foregroundStyle(GlassTheme.textPrimary)
+                            Spacer(minLength: 4)
+                            Text(work.venueTrailSummary)
+                                .font(.system(size: 9.8, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(GlassTheme.emerald)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(selected ? GlassTheme.emerald.opacity(0.12) : Color.white.opacity(0.05))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var titleInputSection: some View {
+        fieldGroup(label: "科研工作简称 / 论文标题") {
+            TextField("例如 LLM4FL: 基于大模型的缺陷定位", text: $interactionState.draftPaperTitle)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
+                .font(.system(size: 12))
+                .foregroundStyle(GlassTheme.textPrimary)
+                .padding(8)
+                .background(glassInputBackground)
+                .onTapGesture { interactionState.focusWindowForTextInput() }
+        }
+    }
+
+    private var eventKindPickerSection: some View {
+        fieldGroup(label: "本次投稿里程碑节点") {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(SubmissionEventKind.allCases) { kind in
+                        let selected = interactionState.draftEventKind == kind
+                        Button {
+                            HapticEngine.subtleTick()
+                            interactionState.draftEventKind = kind
+                            interactionState.draftHasNextDeadline = kind.expectsFollowUpDeadline
+                            if kind.expectsFollowUpDeadline {
+                                if let sug = store.suggestedDeadline(forVenueAbbr: interactionState.draftVenueAbbr),
+                                   (kind == .drafting || kind == .abstractRegistered),
+                                   sug > Date() {
+                                    interactionState.draftDeadlineDate = sug
+                                } else {
+                                    interactionState.draftDeadlineDate = Calendar.current.date(
+                                        byAdding: .day,
+                                        value: kind.defaultFollowUpDays,
+                                        to: Date()
+                                    ) ?? Date()
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3.5) {
+                                Image(systemName: kind.symbolName)
+                                    .font(.system(size: 9.5))
+                                Text(kind.label)
+                                    .font(.system(size: 10.2, weight: selected ? .bold : .regular))
+                                    .lineLimit(1)
+                            }
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(selected ? GlassTheme.emerald : GlassTheme.textSecondary)
+                            .padding(.horizontal, 7.5)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                Capsule().fill(selected ? GlassTheme.emerald.opacity(0.18) : Color.white.opacity(0.06))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private var venueInputSection: some View {
+        fieldGroup(label: "当前目标会议 / 期刊") {
+            TextField("例如 ICSE / FSE / TOSEM / TSE", text: $interactionState.draftVenueAbbr)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
                 .foregroundStyle(GlassTheme.textPrimary)
                 .padding(8)
                 .background(glassInputBackground)
@@ -167,6 +318,11 @@ public struct AddRevisionOverlayView: View {
                     }) {
                         interactionState.draftDomain = match.domain
                         interactionState.draftRank = match.rank
+                    }
+                    if interactionState.draftEventKind == .drafting || interactionState.draftEventKind == .abstractRegistered,
+                       let sug = store.suggestedDeadline(forVenueAbbr: trimmed),
+                       sug > Date() {
+                        interactionState.draftDeadlineDate = sug
                     }
                 }
 
@@ -197,20 +353,8 @@ public struct AddRevisionOverlayView: View {
         )
     }
 
-    private var titleInputSection: some View {
-        fieldGroup(label: "论文简称 / 稿件标题") {
-            TextField("例如 LLM-based Fault Localization", text: $interactionState.draftPaperTitle)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
-                .foregroundStyle(GlassTheme.textPrimary)
-                .padding(8)
-                .background(glassInputBackground)
-                .onTapGesture { interactionState.focusWindowForTextInput() }
-        }
-    }
-
     private var rankSelectorSection: some View {
-        fieldGroup(label: "CCF 等级") {
+        fieldGroup(label: "CCF 等级与节点发生日期") {
             HStack(spacing: 5) {
                 ForEach(CCFRank.standardTiers) { r in
                     let selected = interactionState.draftRank == r
@@ -219,66 +363,85 @@ public struct AddRevisionOverlayView: View {
                         interactionState.draftRank = r
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 10.5, weight: .bold))
+                    .font(.system(size: 10.2, weight: .bold))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(selected ? color : GlassTheme.textSecondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4.5)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
                     .background(
                         RoundedRectangle(cornerRadius: 7)
                             .fill(selected ? color.opacity(0.18) : Color.white.opacity(0.06))
                     )
                 }
+
+                Spacer(minLength: 4)
+
+                DatePicker(
+                    "",
+                    selection: $interactionState.draftEventDate,
+                    displayedComponents: [.date]
+                )
+                .labelsHidden()
+                .colorScheme(.dark)
             }
         }
     }
 
-    private var stageSelectorSection: some View {
-        fieldGroup(label: "阶段类型") {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    ForEach(stagePresets, id: \.self) { st in
-                        let selected = interactionState.draftStageLabel == st
-                        Button(st) {
-                            interactionState.draftStageLabel = st
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 10.5, weight: selected ? .semibold : .regular))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(selected ? GlassTheme.emerald : GlassTheme.textSecondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4.5)
-                        .background(
-                            Capsule().fill(selected ? GlassTheme.emerald.opacity(0.18) : Color.white.opacity(0.06))
-                        )
-                    }
-                }
+    private var reviewMetadataSection: some View {
+        HStack(spacing: 6) {
+            fieldGroup(label: "稿件编号（可选）") {
+                TextField("#1402 / TOSEM-89", text: $interactionState.draftManuscriptID)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(GlassTheme.textPrimary)
+                    .padding(7)
+                    .background(glassInputBackground)
+                    .onTapGesture { interactionState.focusWindowForTextInput() }
+            }
+
+            fieldGroup(label: "审稿评分（可选）") {
+                TextField("例如 WA / WR / R", text: $interactionState.draftReviewScores)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(GlassTheme.textPrimary)
+                    .padding(7)
+                    .background(glassInputBackground)
+                    .onTapGesture { interactionState.focusWindowForTextInput() }
             }
         }
     }
 
-    private var dateSelectorSection: some View {
-        fieldGroup(label: "截止日期与时间（本地时区）") {
-            DatePicker(
-                "",
-                selection: $interactionState.draftDeadlineDate,
-                in: Date()...,
-                displayedComponents: [.date, .hourAndMinute]
-            )
-            .labelsHidden()
-            .colorScheme(.dark)
+    private var nextDeadlineSection: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Toggle(isOn: $interactionState.draftHasNextDeadline) {
+                Text("设定下一步截稿 / 返修截止倒计时")
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    .foregroundStyle(GlassTheme.textSecondary)
+            }
+            .toggleStyle(.switch)
+            .tint(GlassTheme.emerald)
+
+            if interactionState.draftHasNextDeadline {
+                DatePicker(
+                    "",
+                    selection: $interactionState.draftDeadlineDate,
+                    displayedComponents: [.date, .hourAndMinute]
+                )
+                .labelsHidden()
+                .colorScheme(.dark)
+            }
         }
     }
 
     private var notesInputSection: some View {
-        fieldGroup(label: "稿件编号 / 审稿意见备忘（可选）") {
-            TextField("例如 TOSEM-2026-0412，需补充 RQ3 消融实验", text: $interactionState.draftNotes)
+        fieldGroup(label: "审稿意见要点 / 阶段复盘备忘（可选）") {
+            TextField("例如 Reviewer 2 建议补充 Defects4J 对比实验", text: $interactionState.draftNotes)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(.system(size: 11.5))
                 .foregroundStyle(GlassTheme.textPrimary)
-                .padding(8)
+                .padding(7.5)
                 .background(glassInputBackground)
                 .onTapGesture { interactionState.focusWindowForTextInput() }
         }
@@ -288,37 +451,62 @@ public struct AddRevisionOverlayView: View {
         HStack(spacing: 8) {
             Button("取消") {
                 store.isShowingAddRevision = false
+                store.editingWorkIDForNewEvent = nil
             }
             .buttonStyle(.plain)
             .font(.system(size: 12, weight: .medium))
+            .lineLimit(1)
             .foregroundStyle(GlassTheme.textSecondary)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            .padding(.vertical, 7.5)
             .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
 
-            Button("保存并开启提醒") {
+            Button(isAppendingMode ? "记入投稿历程" : "建立工作档案") {
+                HapticEngine.alignmentClick()
                 let cleanVenue = interactionState.draftVenueAbbr.trimmingCharacters(in: .whitespacesAndNewlines)
-                let cleanTitle = interactionState.draftPaperTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                let finalVenue = cleanVenue.isEmpty ? "TOSEM" : cleanVenue
-                let finalTitle = cleanTitle.isEmpty ? "\(finalVenue) 在投论文" : cleanTitle
+                let finalVenue = cleanVenue.isEmpty ? "ICSE" : cleanVenue
+                let nextDDL: Date? = interactionState.draftHasNextDeadline ? interactionState.draftDeadlineDate : nil
 
-                let task = CustomRevisionTask(
-                    title: finalTitle,
-                    venueAbbr: finalVenue,
-                    domain: interactionState.draftDomain,
-                    rank: interactionState.draftRank,
-                    stageLabel: interactionState.draftStageLabel,
-                    deadline: interactionState.draftDeadlineDate,
-                    notes: interactionState.draftNotes
-                )
-                store.addRevisionTask(task)
+                if isAppendingMode {
+                    let targetWorkID = interactionState.draftSelectedWorkID.isEmpty
+                        ? (activeWorks.first?.id ?? "")
+                        : interactionState.draftSelectedWorkID
+                    store.appendJourneyEvent(
+                        toWorkID: targetWorkID,
+                        kind: interactionState.draftEventKind,
+                        eventDate: interactionState.draftEventDate,
+                        venueAbbr: finalVenue,
+                        rank: interactionState.draftRank,
+                        manuscriptID: interactionState.draftManuscriptID,
+                        reviewScores: interactionState.draftReviewScores,
+                        note: interactionState.draftNotes,
+                        nextDeadline: nextDDL
+                    )
+                } else {
+                    let cleanTitle = interactionState.draftPaperTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let finalTitle = cleanTitle.isEmpty ? "\(finalVenue) 在研论文工作" : cleanTitle
+                    store.createResearchWork(
+                        title: finalTitle,
+                        venueAbbr: finalVenue,
+                        domain: interactionState.draftDomain,
+                        rank: interactionState.draftRank,
+                        initialKind: interactionState.draftEventKind,
+                        eventDate: interactionState.draftEventDate,
+                        manuscriptID: interactionState.draftManuscriptID,
+                        reviewScores: interactionState.draftReviewScores,
+                        note: interactionState.draftNotes,
+                        nextDeadline: nextDDL
+                    )
+                }
                 store.isShowingAddRevision = false
+                store.editingWorkIDForNewEvent = nil
             }
             .buttonStyle(.plain)
             .font(.system(size: 12, weight: .bold))
+            .lineLimit(1)
             .foregroundStyle(Color(red: 0.04, green: 0.14, blue: 0.06))
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            .padding(.vertical, 7.5)
             .background(RoundedRectangle(cornerRadius: 10).fill(GlassTheme.emerald))
         }
     }
