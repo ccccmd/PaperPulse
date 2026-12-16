@@ -1,18 +1,18 @@
 <div align="center">
 
-# CCFGlass
+# PaperPulse
 
-**一块悬浮在 macOS 桌面上的半透明毛玻璃 CCF 会议与期刊投稿战略罗盘**
+**悬浮在 macOS 桌面边缘的半透明毛玻璃 CCF 学术截稿、放榜与投稿脉搏罗盘**
 
-[![Platform](https://img.shields.io/badge/macOS-14.0%2B-111111?logo=apple&logoColor=white)](https://github.com/ccccmd/CCFGlass/releases)
+[![Platform](https://img.shields.io/badge/macOS-14.0%2B-111111?logo=apple&logoColor=white)](https://github.com/ccccmd/PaperPulse/releases)
 [![Swift](https://img.shields.io/badge/Swift-6.0%2B-F05138?logo=swift&logoColor=white)](Package.swift)
-[![UI](https://img.shields.io/badge/AppKit_%2B_SwiftUI-BehindWindow_Glass-3FB950)](Sources/CCFGlass)
-[![CCF Coverage](https://img.shields.io/badge/CCF_A%2FB%2FC-All_10_CS_Domains-F5B95F)](Sources/CCFGlassCore/Resources)
+[![UI](https://img.shields.io/badge/AppKit_%2B_SwiftUI-BehindWindow_Glass-3FB950)](Sources/PaperPulse)
+[![CCF Coverage](https://img.shields.io/badge/CCF_A%2FB%2FC-All_10_CS_Domains-F5B95F)](Sources/PaperPulseCore/Resources)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-面向计算机科学全领域研究者打造的原生态 macOS 桌面悬浮插件（应用包体积仅 `~7.0 MB`，压缩包 `~2.4 MB`，无需 Electron / Tauri 或完整 Xcode IDE）。均衡覆盖 **CCF 官方目录全部 10 大学科方向（A / B / C 类）**，实时监控会议全周期（摘要截稿、全文截稿、多轮次 Cycle、Rebuttal、**录用放榜通知**）、**149 本核心期刊**与公开 **Special Issue / PACM 期刊通道 / Journal-First** 征稿动态，以及个人科研工作的**跨刊投稿全历程档案与截稿冲刺舱**。
+面向计算机科学全领域研究者打造的原生态 macOS 桌面悬浮插件（应用包体积仅 `~7.0 MB`，压缩包 `~2.4 MB`，无需 Electron / Tauri 或完整 Xcode IDE）。均衡覆盖 **CCF 官方目录全部 10 大学科方向（A / B / C 类）**，实时感知会议全周期脉搏（摘要截稿、全文截稿、多轮次 Cycle、Rebuttal、**录用放榜通知**）、**149 本核心期刊**与公开 **Special Issue / PACM 期刊通道 / Journal-First** 征稿动态，以及个人科研工作的**跨刊投稿全历程档案与截稿冲刺舱**。
 
-[下载预编译 `.app`](https://github.com/ccccmd/CCFGlass/releases) · [一行命令源码构建](#安装与构建) · [一句话指令速查](#快捷键与一句话指令速查) · [架构设计](#项目结构)
+[下载预编译 `.app`](https://github.com/ccccmd/PaperPulse/releases) · [一行命令源码构建](#安装与构建) · [一句话指令速查](#快捷键与一句话指令速查) · [架构设计](#项目结构)
 
 </div>
 
@@ -53,19 +53,19 @@
 
 ### 方式一：直接下载预编译应用（推荐）
 
-前往 [GitHub Releases](https://github.com/ccccmd/CCFGlass/releases) 下载最新的 `CCFGlass-macOS-arm64.zip`，解压后双击 `CCFGlass.app`（或拖入 `/Applications`）即可运行。
+前往 [GitHub Releases](https://github.com/ccccmd/PaperPulse/releases) 下载最新的 `PaperPulse-macOS-arm64.zip`，解压后双击 `PaperPulse.app`（或拖入 `/Applications`）即可运行。
 
-> 若首次打开提示未签名开发者，可在终端执行一次 `xattr -cr /Applications/CCFGlass.app` 后打开。
+> 若首次打开提示未签名开发者，可在终端执行一次 `xattr -cr /Applications/PaperPulse.app` 后打开。
 
 ### 方式二：从源码一行命令构建（无需安装完整 Xcode）
 
-只需系统具备 macOS Command Line Tools（`xcode-select --install`，Swift 6.0+），克隆仓库后一行命令即可完成 Release 编译、自定义图标生成、本地 Ad-hoc 签名与发布包打包：
+只需系统具备 macOS Command Line Tools（`xcode-select --install`，Swift 6.0+），克隆仓库后一行命令即可完成 Release 编译、脉搏波形图标生成、本地 Ad-hoc 签名与发布包打包：
 
 ```bash
-git clone https://github.com/ccccmd/CCFGlass.git
-cd CCFGlass
+git clone https://github.com/ccccmd/PaperPulse.git
+cd PaperPulse
 bash scripts/build_app.sh
-open dist/CCFGlass.app
+open dist/PaperPulse.app
 ```
 
 ---
@@ -76,7 +76,7 @@ open dist/CCFGlass.app
 
 | 操作 / 快捷键 | 功能说明 |
 | :--- | :--- |
-| **`⌘⇧D`**（全局） | 随时从任何应用中**显示 / 隐藏** `CCFGlass` 悬浮毛玻璃面板 |
+| **`⌘⇧D`**（全局） | 随时从任何应用中**显示 / 隐藏** `PaperPulse` 悬浮毛玻璃面板 |
 | **`⌘F`**（面板内） | 聚焦顶部搜索与一句话命令输入框 |
 | **`Esc`** | 依次关闭弹窗 / 学科抽屉 / 清空搜索词 / 取消固定详情卡 / 隐藏至状态栏 |
 | **按住面板任意空白处拖动** | 自由移动位置；拖至屏幕左右边缘 `46pt` 内自动磁吸贴边 |
@@ -102,13 +102,13 @@ open dist/CCFGlass.app
 ## 项目结构
 
 ```text
-CCFGlass/
-├── Package.swift                       # SwiftPM 工程定义 (CCFGlassCore + CCFGlass + CCFGlassTestRunner)
+PaperPulse/
+├── Package.swift                       # SwiftPM 工程定义 (PaperPulseCore + PaperPulse + PaperPulseTestRunner)
 ├── scripts/
 │   ├── build_app.sh                    # 无 Xcode 依赖的一键 Release 编译、图标生成、签名与归档脚本
 │   └── generate_seed_data.py           # CCF 全 10 类核心期刊与全学科特刊种子库生成脚本
 └── Sources/
-    ├── CCFGlassCore/                   # 核心业务与数据引擎
+    ├── PaperPulseCore/                 # 核心业务与数据引擎
     │   ├── Models/                     # 10 大学科领域(DS..MX)、等级、多轮时间线、投稿历程与偏好模型
     │   ├── Services/
     │   │   ├── DeadlineTimeEngine.swift      # AoE/PT/ET/CET 多时区换算、多轮次并行与硬摘要锁检测
@@ -118,21 +118,21 @@ CCFGlass/
     │   │   ├── NotificationScheduler.swift   # UNUserNotificationCenter 多级截稿/放榜本地通知
     │   │   └── CCFDataStore.swift            # 响应式全局状态、未过滤主数据池与无偏见时序排序中心
     │   └── Resources/                  # 内置全量离线种子快照 (391 会议 + 323 录用率 + 149 期刊 + 全学科特刊)
-    ├── CCFGlass/                       # 原生 AppKit + SwiftUI 悬浮玻璃界面层
+    ├── PaperPulse/                     # 原生 AppKit + SwiftUI 悬浮玻璃界面层
     │   ├── Window/                     # 透明穿透 NSPanel、磁吸贴边引擎、微粒毛玻璃材质与触觉反馈
     │   ├── Views/                      # 微缩环形窄胶囊、时间光纤轴侧栏、三段式详情卡与高清分享卡渲染器
     │   └── MenuBar/                    # macOS 顶部状态栏实时倒计时控制器
-    └── CCFGlassTestRunner/             # 29 项全学科数据、DST 时区、防碰撞与战略算法自动化测试套件
+    └── PaperPulseTestRunner/           # 29 项全学科数据、DST 时区、防碰撞与战略算法自动化测试套件
 ```
 
 ### 运行自动化测试
 
 ```bash
 # 1. 运行全学科种子、AoE/PT 夏令时换算、跨学科防碰撞、转投接力与快捷指令 29 项测试
-swift run CCFGlassTestRunner
+swift run PaperPulseTestRunner
 
 # 2. 运行沙盒隔离的窗口跨中线零跳变拖拽、左右磁吸贴边与隐藏恢复 8 项几何自检
-./dist/CCFGlass.app/Contents/MacOS/CCFGlass --verify-window-mechanics
+./dist/PaperPulse.app/Contents/MacOS/PaperPulse --verify-window-mechanics
 ```
 
 ---

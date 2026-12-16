@@ -65,7 +65,7 @@ public final class NotificationScheduler: Sendable {
 
                 let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: fireDate)
                 let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-                let reqID = "ccfglass-\(item.id)-\(hoursBefore)h"
+                let reqID = "paperpulse-\(item.id)-\(hoursBefore)h"
                 let req = UNNotificationRequest(identifier: reqID, content: content, trigger: trigger)
                 try? await center.add(req)
                 scheduledCount += 1
@@ -95,14 +95,14 @@ public final class NotificationScheduler: Sendable {
     /// 一键发送测试横幅通知
     public func sendTestNotification(sampleText: String) async -> String {
         guard isAppBundleAvailable else {
-            return "当前为开发命令行模式，打包为 CCFGlass.app 启动后即可弹窗提醒"
+            return "当前为开发命令行模式，打包为 PaperPulse.app 启动后即可弹窗提醒"
         }
         let granted = await requestAuthorizationIfNeeded()
         guard granted else {
-            return "请在系统设置 > 通知 > CCFGlass 中允许横幅通知"
+            return "请在系统设置 > 通知 > PaperPulse 中允许横幅通知"
         }
         let content = UNMutableNotificationContent()
-        content.title = "CCFGlass 截稿与放榜监控已就绪"
+        content.title = "PaperPulse 截稿与放榜脉搏监控已就绪"
         content.body = sampleText
         content.sound = .default
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1.0, repeats: false)

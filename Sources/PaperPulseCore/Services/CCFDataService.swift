@@ -25,11 +25,26 @@ public final class CCFDataService: Sendable {
     public init(storageDirectory: URL? = nil) {
         if let storageDirectory {
             self.storageDirectory = storageDirectory
+            try? FileManager.default.createDirectory(at: self.storageDirectory, withIntermediateDirectories: true)
         } else {
             let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            self.storageDirectory = base.appendingPathComponent("CCFGlass", isDirectory: true)
+            let targetDir = base.appendingPathComponent("PaperPulse", isDirectory: true)
+            let legacyDir = base.appendingPathComponent("CCFGlass", isDirectory: true)
+            let fm = FileManager.default
+            let isFirstPaperPulseInit = !fm.fileExists(atPath: targetDir.path)
+            try? fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
+            if isFirstPaperPulseInit && fm.fileExists(atPath: legacyDir.path) {
+                if let files = try? fm.contentsOfDirectory(at: legacyDir, includingPropertiesForKeys: nil) {
+                    for src in files where src.pathExtension == "json" {
+                        let dst = targetDir.appendingPathComponent(src.lastPathComponent)
+                        if !fm.fileExists(atPath: dst.path) {
+                            try? fm.copyItem(at: src, to: dst)
+                        }
+                    }
+                }
+            }
+            self.storageDirectory = targetDir
         }
-        try? FileManager.default.createDirectory(at: self.storageDirectory, withIntermediateDirectories: true)
     }
 
     // MARK: - Seed & Local Cache Loading
@@ -280,7 +295,7 @@ public final class CCFDataService: Sendable {
     public func fetchLiveEMSESpecialIssues() async -> [SpecialIssueNotice] {
         guard let url = URL(string: "https://emsejournal.github.io/special_issues") else { return [] }
         var req = URLRequest(url: url, timeoutInterval: 10)
-        req.setValue("Mozilla/5.0 (Macintosh; CCFGlass/2.1)", forHTTPHeaderField: "User-Agent")
+        req.setValue("Mozilla/5.0 (Macintosh; PaperPulse/2.2)", forHTTPHeaderField: "User-Agent")
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
@@ -412,7 +427,7 @@ public final class CCFDataService: Sendable {
     private func fetchJSON<T: Decodable>(_ type: T.Type, from urlString: String) async -> T? {
         guard let url = URL(string: urlString) else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 12)
-        request.setValue("Mozilla/5.0 (Macintosh; CCFGlass/2.1)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Mozilla/5.0 (Macintosh; PaperPulse/2.2)", forHTTPHeaderField: "User-Agent")
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {

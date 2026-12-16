@@ -1,8 +1,8 @@
 import Foundation
-import CCFGlassCore
+import PaperPulseCore
 
 @main
-struct CCFGlassTestRunner {
+struct PaperPulseTestRunner {
     private static var passed = 0
     private static var failed = 0
 
@@ -17,7 +17,7 @@ struct CCFGlassTestRunner {
     }
 
     static func main() {
-        print("=== Running CCFGlassCore Pan-CS Automated Verification Suite ===")
+        print("=== Running PaperPulseCore Pan-CS Automated Verification Suite ===")
 
         // 1. Timezone Parsing Accuracy: AoE, PT (PST vs PDT), ET, CET, UTC+0800, & Dynamic Timezone Label
         if let aoeDate = DeadlineTimeEngine.parseDeadlineDate("2027-01-11 23:59:59", timezone: "AoE"),
@@ -167,7 +167,7 @@ struct CCFGlassTestRunner {
               "CCS 2027 Cycle 1 consistently tracks earlier abstract registration deadline before abstract closes")
 
         // 4. Bundled 10-Domain Seed Completeness & Cross-Domain Acronym Disambiguation (SC/fse vs SE/fse)
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ccfglass-test-\(UUID().uuidString)")
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("paperpulse-test-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let service = CCFDataService(storageDirectory: tempDir)
         let snapshot = service.loadInitialSnapshot()
@@ -226,8 +226,8 @@ struct CCFGlassTestRunner {
             let rawLines = ics.components(separatedBy: "\r\n").filter { !$0.isEmpty }
             let allUnder75Octets = rawLines.allSatisfy { $0.utf8.count <= 75 }
             let eventCount = rawLines.filter { $0 == "BEGIN:VEVENT" }.count
-            check(allUnder75Octets && eventCount == 1,
-                  "RFC 5545 .ics export enforces <=75 UTF-8 octets per line and deduplicates identical VEVENT UIDs")
+            check(allUnder75Octets && eventCount == 1 && ics.contains("PaperPulse"),
+                  "RFC 5545 .ics export enforces <=75 UTF-8 octets per line, deduplicates VEVENT UIDs, and stamps PaperPulse PRODID")
         }
 
         // 7. Plan B Resubmission Relay Engine (Pan-CS Domain Matching)

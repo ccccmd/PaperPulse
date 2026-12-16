@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import Carbon
-import CCFGlassCore
+import PaperPulseCore
 
 @MainActor
 public final class PanelInteractionState: ObservableObject {
@@ -410,7 +410,11 @@ public final class PanelInteractionState: ObservableObject {
             snapToEdge(side, animated: false, showFeedback: false)
             return
         }
-        flipDetailToLeft = UserDefaults.standard.bool(forKey: "ccfglass.win.flipLeft")
+        if UserDefaults.standard.object(forKey: "paperpulse.win.flipLeft") != nil {
+            flipDetailToLeft = UserDefaults.standard.bool(forKey: "paperpulse.win.flipLeft")
+        } else {
+            flipDetailToLeft = UserDefaults.standard.bool(forKey: "ccfglass.win.flipLeft")
+        }
         if let screen = activeScreen(for: panel.frame) {
             let range = mainIslandScreenRangeX(forWindowMinX: panel.frame.minX)
             if range.maxX > screen.visibleFrame.maxX + 20 || range.minX < screen.visibleFrame.minX - 20 {
@@ -422,10 +426,10 @@ public final class PanelInteractionState: ObservableObject {
 
     public func saveWindowState(origin: NSPoint) {
         guard !disableWindowStatePersistence else { return }
-        UserDefaults.standard.set(Double(origin.x), forKey: "ccfglass.win.x")
-        UserDefaults.standard.set(Double(origin.y), forKey: "ccfglass.win.y")
-        UserDefaults.standard.set(flipDetailToLeft, forKey: "ccfglass.win.flipLeft")
-        UserDefaults.standard.set(true, forKey: "ccfglass.win.hasSavedOrigin")
+        UserDefaults.standard.set(Double(origin.x), forKey: "paperpulse.win.x")
+        UserDefaults.standard.set(Double(origin.y), forKey: "paperpulse.win.y")
+        UserDefaults.standard.set(flipDetailToLeft, forKey: "paperpulse.win.flipLeft")
+        UserDefaults.standard.set(true, forKey: "paperpulse.win.hasSavedOrigin")
     }
 
     // MARK: - 3-Stage Staggered Detail Card Settle Choreography
@@ -590,9 +594,12 @@ public final class FloatingGlassPanel: NSPanel {
     public init() {
         let primaryFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let defaultOrigin: NSPoint
-        if UserDefaults.standard.bool(forKey: "ccfglass.win.hasSavedOrigin") {
-            let sx = UserDefaults.standard.double(forKey: "ccfglass.win.x")
-            let sy = UserDefaults.standard.double(forKey: "ccfglass.win.y")
+        let hasNewOrigin = UserDefaults.standard.bool(forKey: "paperpulse.win.hasSavedOrigin")
+        let hasLegacyOrigin = UserDefaults.standard.bool(forKey: "ccfglass.win.hasSavedOrigin")
+        if hasNewOrigin || hasLegacyOrigin {
+            let prefix = hasNewOrigin ? "paperpulse.win" : "ccfglass.win"
+            let sx = UserDefaults.standard.double(forKey: "\(prefix).x")
+            let sy = UserDefaults.standard.double(forKey: "\(prefix).y")
             let candidateRect = NSRect(origin: NSPoint(x: sx, y: sy), size: Self.canvasSize)
             let matchedScreen = NSScreen.screens.first(where: { $0.frame.intersects(candidateRect) })?.visibleFrame ?? primaryFrame
             defaultOrigin = NSPoint(
@@ -852,7 +859,7 @@ public final class GlobalHotKeyController {
             &eventHandlerRef
         )
 
-        let hotKeyID = EventHotKeyID(signature: OSType(0x43434647), id: 1) // 'CCFG'
+        let hotKeyID = EventHotKeyID(signature: OSType(0x50504C53), id: 1) // 'PPLS'
         RegisterEventHotKey(
             UInt32(kVK_ANSI_D),
             UInt32(cmdKey | shiftKey),

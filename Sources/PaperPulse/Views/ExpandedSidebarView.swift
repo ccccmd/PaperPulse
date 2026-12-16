@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
-import CCFGlassCore
+import PaperPulseCore
 
 public struct ExpandedSidebarView: View {
     @ObservedObject public var store: CCFDataStore
@@ -163,13 +163,13 @@ public struct ExpandedSidebarView: View {
                             )
                         )
                         .frame(width: 28, height: 28)
-                    Image(systemName: "sparkles.rectangle.stack.fill")
-                        .font(.system(size: 13, weight: .bold))
+                    Image(systemName: "waveform.path.ecg")
+                        .font(.system(size: 13.5, weight: .bold))
                         .foregroundStyle(Color(red: 0.04, green: 0.14, blue: 0.06))
                 }
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("CCFGlass")
+                    Text("PaperPulse")
                         .font(.system(size: 14.5, weight: .bold, design: .rounded))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)

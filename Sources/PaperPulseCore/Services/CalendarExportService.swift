@@ -32,7 +32,7 @@ public enum CalendarExportService {
         var lines: [String] = [
             "BEGIN:VCALENDAR",
             "VERSION:2.0",
-            "PRODID:-//CCFGlass//macOS Academic Deadline Monitor//CN",
+            "PRODID:-//PaperPulse//macOS Academic Deadline & Submission Pulse//CN",
             "CALSCALE:GREGORIAN",
             "METHOD:PUBLISH",
             "X-WR-CALNAME:CCF 学术截稿与放榜日历"
@@ -62,7 +62,7 @@ public enum CalendarExportService {
             }
             descParts.append("官网链接：\(item.cfpLink ?? item.link)")
             let description = escapeICS(descParts.joined(separator: "\n"))
-            let uid = "\(item.id)@ccfglass.macos.app"
+            let uid = "\(item.id)@paperpulse.macos.app"
 
             lines.append("BEGIN:VEVENT")
             lines.append("UID:\(uid)")

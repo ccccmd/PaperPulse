@@ -1,7 +1,7 @@
 import AppKit
 import Combine
 import UniformTypeIdentifiers
-import CCFGlassCore
+import PaperPulseCore
 
 @MainActor
 public final class StatusBarController: NSObject {
@@ -28,7 +28,8 @@ public final class StatusBarController: NSObject {
 
     private func configureButton() {
         guard let button = statusItem.button else { return }
-        if let img = NSImage(systemSymbolName: "sparkles.rectangle.stack.fill", accessibilityDescription: "CCFGlass") {
+        if let img = NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: "PaperPulse")
+            ?? NSImage(systemSymbolName: "sparkles.rectangle.stack.fill", accessibilityDescription: "PaperPulse") {
             img.isTemplate = true
             button.image = img
             button.imagePosition = .imageLeading
@@ -74,7 +75,7 @@ public final class StatusBarController: NSObject {
 
         let isHiddenOrTucked = !(panel?.isVisible ?? false) || interactionState.isEdgeTucked
         let visItem = NSMenuItem(
-            title: isHiddenOrTucked ? "显示 CCFGlass 悬浮面板 (⌘⇧D)" : "隐藏至顶部状态栏 (⌘⇧D)",
+            title: isHiddenOrTucked ? "显示 PaperPulse 悬浮面板 (⌘⇧D)" : "隐藏至顶部状态栏 (⌘⇧D)",
             action: #selector(toggleVisibilityAction),
             keyEquivalent: ""
         )
@@ -156,7 +157,7 @@ public final class StatusBarController: NSObject {
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "退出 CCFGlass", action: #selector(quitAction), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "退出 PaperPulse", action: #selector(quitAction), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
@@ -227,7 +228,7 @@ public final class StatusBarController: NSObject {
         }
         let ics = CalendarExportService.generateICS(for: targets)
         let savePanel = NSSavePanel()
-        savePanel.nameFieldStringValue = "CCF-Deadlines-Watchlist.ics"
+        savePanel.nameFieldStringValue = "PaperPulse-Watchlist.ics"
         savePanel.allowedContentTypes = [UTType(filenameExtension: "ics") ?? .plainText]
         NSApp.activate(ignoringOtherApps: true)
         if savePanel.runModal() == .OK, let url = savePanel.url {

@@ -1,6 +1,6 @@
 import SwiftUI
 import AppKit
-import CCFGlassCore
+import PaperPulseCore
 
 // MARK: - MacBook Taptic Trackpad Haptic Feedback Engine
 

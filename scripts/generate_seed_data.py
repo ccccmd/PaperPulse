@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Generates verified CCF 10-Domain A/B/C Journals catalog and Special Issues / Periodic Journal-Track seed data
-for CCFGlassCore/Resources, ordered strictly in official CCF 1-10 domain sequence with balanced pan-CS coverage.
+for PaperPulseCore/Resources, ordered strictly in official CCF 1-10 domain sequence with balanced pan-CS coverage.
 """
 import json
 import re
@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-RES_DIR = ROOT / "Sources" / "CCFGlassCore" / "Resources"
+RES_DIR = ROOT / "Sources" / "PaperPulseCore" / "Resources"
 RES_DIR.mkdir(parents=True, exist_ok=True)
 
 

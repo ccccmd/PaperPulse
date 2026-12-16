@@ -1,5 +1,5 @@
 import SwiftUI
-import CCFGlassCore
+import PaperPulseCore
 
 public struct CollapsedRailView: View {
     @ObservedObject public var store: CCFDataStore
@@ -217,7 +217,7 @@ public struct CollapsedRailView: View {
                         )
                     )
                     .frame(width: 36, height: 36)
-                Image(systemName: "sparkles.rectangle.stack.fill")
+                Image(systemName: "waveform.path.ecg")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(Color(red: 0.04, green: 0.14, blue: 0.06))
             }

@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import UserNotifications
 import UniformTypeIdentifiers
-import CCFGlassCore
+import PaperPulseCore
 
 // MARK: - Root Transparent Desktop Canvas
 
@@ -857,7 +857,7 @@ public struct SettingsOverlayView: View {
         }
         let ics = CalendarExportService.generateICS(for: targets)
         let savePanel = NSSavePanel()
-        savePanel.nameFieldStringValue = "CCFGlass-Watchlist.ics"
+        savePanel.nameFieldStringValue = "PaperPulse-Watchlist.ics"
         savePanel.allowedContentTypes = [UTType(filenameExtension: "ics") ?? .plainText]
         NSApp.activate(ignoringOtherApps: true)
         if savePanel.runModal() == .OK, let url = savePanel.url {
@@ -917,7 +917,7 @@ public struct EdgePeekHandleView: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("展开 CCFGlass 悬浮侧边栏")
+        .accessibilityLabel("展开 PaperPulse 悬浮侧边栏")
         .offset(x: peekShift)
         .onHover { inside in
             interactionState.isHoveringEdgeHandle = inside
@@ -930,6 +930,6 @@ public struct EdgePeekHandleView: View {
                 }
             }
         }
-        .help("鼠标移入或点击展开 CCFGlass")
+        .help("鼠标移入或点击展开 PaperPulse")
     }
 }

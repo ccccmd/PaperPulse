@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
-import CCFGlassCore
+import PaperPulseCore
 
 @MainActor
-final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
+final class PaperPulseAppDelegate: NSObject, NSApplicationDelegate {
     private var store: CCFDataStore!
     private var interactionState: PanelInteractionState!
     private var panel: FloatingGlassPanel!
@@ -19,7 +19,7 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
             || CommandLine.arguments.contains(where: { $0.hasPrefix("--render-snapshots=") })
 
         if isCLIDiagnosticMode {
-            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ccfglass-cli-\(UUID().uuidString)", isDirectory: true)
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("paperpulse-cli-\(UUID().uuidString)", isDirectory: true)
             cliTempStorageDir = tmp
             store = CCFDataStore(service: CCFDataService(storageDirectory: tmp), enableBackgroundNetworking: false)
         } else {
@@ -105,7 +105,7 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
         let appMenuItem = NSMenuItem()
         mainMenu.addItem(appMenuItem)
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "退出 CCFGlass", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "退出 PaperPulse", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
 
         let editMenuItem = NSMenuItem()
@@ -429,10 +429,10 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct CCFGlassMain {
+struct PaperPulseMain {
     static func main() {
         let app = NSApplication.shared
-        let delegate = MainActor.assumeIsolated { CCFGlassAppDelegate() }
+        let delegate = MainActor.assumeIsolated { PaperPulseAppDelegate() }
         app.delegate = delegate
         app.run()
     }

@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
-import CCFGlassCore
+import PaperPulseCore
 
 /// V2 右侧浮出毛玻璃详情卡：三段式微散焦落稳、柱线生长一笔绘制、Plan B 放榜无缝转投接力轨、冲刺舱开关与一键高清毛玻璃分享图
 public struct FloatingDetailCardView: View {
@@ -1026,10 +1026,10 @@ public struct FloatingDetailCardView: View {
     private var shareWatermarkFooter: some View {
         HStack {
             HStack(spacing: 5) {
-                Image(systemName: "sparkles.rectangle.stack.fill")
-                    .font(.system(size: 10.5))
+                Image(systemName: "waveform.path.ecg")
+                    .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(GlassTheme.emerald)
-                Text("CCFGlass · macOS 学术截稿与放榜看板")
+                Text("PaperPulse · macOS 学术截稿与投稿脉搏")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(GlassTheme.textSecondary)
             }

@@ -413,7 +413,7 @@ public final class CCFDataStore: ObservableObject {
             let shortCD = DeadlineTimeEngine.formatCompactCountdown(to: date, from: now)
             return "\(topConf.abbr) · \(shortCD)"
         }
-        return "CCFGlass"
+        return "PaperPulse"
     }
 
     // MARK: - User Actions (100% Domain-Neutral Across All 10 CCF Categories)

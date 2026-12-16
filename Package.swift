@@ -2,18 +2,18 @@
 import PackageDescription
 
 let package = Package(
-    name: "CCFGlass",
+    name: "PaperPulse",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "CCFGlass", targets: ["CCFGlass"]),
-        .executable(name: "CCFGlassTestRunner", targets: ["CCFGlassTestRunner"]),
-        .library(name: "CCFGlassCore", targets: ["CCFGlassCore"])
+        .executable(name: "PaperPulse", targets: ["PaperPulse"]),
+        .executable(name: "PaperPulseTestRunner", targets: ["PaperPulseTestRunner"]),
+        .library(name: "PaperPulseCore", targets: ["PaperPulseCore"])
     ],
     targets: [
         .target(
-            name: "CCFGlassCore",
+            name: "PaperPulseCore",
             resources: [
                 .process("Resources")
             ],
@@ -22,15 +22,15 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "CCFGlass",
-            dependencies: ["CCFGlassCore"],
+            name: "PaperPulse",
+            dependencies: ["PaperPulseCore"],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]
         ),
         .executableTarget(
-            name: "CCFGlassTestRunner",
-            dependencies: ["CCFGlassCore"],
+            name: "PaperPulseTestRunner",
+            dependencies: ["PaperPulseCore"],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]
