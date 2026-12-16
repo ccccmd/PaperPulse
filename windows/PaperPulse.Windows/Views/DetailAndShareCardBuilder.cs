@@ -984,26 +984,6 @@ namespace PaperPulse.Windows.Views
             }
 
             stack.Children.Add(chipPanel);
-            if (animateReveal)
-            {
-                var blur = new BlurEffect { Radius = 3.5 };
-                stack.Effect = blur;
-                stack.Opacity = 0.36;
-                var fadeAnim = new DoubleAnimation(0.36, 1.0, TimeSpan.FromMilliseconds(220))
-                {
-                    BeginTime = TimeSpan.FromMilliseconds(45),
-                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-                };
-                var blurAnim = new DoubleAnimation(3.5, 0.0, TimeSpan.FromMilliseconds(220))
-                {
-                    BeginTime = TimeSpan.FromMilliseconds(45),
-                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-                };
-                blurAnim.Completed += (_, _) => stack.Effect = null;
-                stack.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
-                blur.BeginAnimation(BlurEffect.RadiusProperty, blurAnim);
-            }
-
             return stack;
         }
 
@@ -1124,26 +1104,6 @@ namespace PaperPulse.Windows.Views
                     onRequestRebuild();
                 };
                 stack.Children.Add(btn);
-            }
-
-            if (animateReveal)
-            {
-                var blur = new BlurEffect { Radius = 3.5 };
-                stack.Effect = blur;
-                stack.Opacity = 0.36;
-                var fadeAnim = new DoubleAnimation(0.36, 1.0, TimeSpan.FromMilliseconds(220))
-                {
-                    BeginTime = TimeSpan.FromMilliseconds(45),
-                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-                };
-                var blurAnim = new DoubleAnimation(3.5, 0.0, TimeSpan.FromMilliseconds(220))
-                {
-                    BeginTime = TimeSpan.FromMilliseconds(45),
-                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-                };
-                blurAnim.Completed += (_, _) => stack.Effect = null;
-                stack.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
-                blur.BeginAnimation(BlurEffect.RadiusProperty, blurAnim);
             }
 
             return stack;
