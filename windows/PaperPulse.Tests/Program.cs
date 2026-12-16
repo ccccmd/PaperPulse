@@ -1,0 +1,404 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using PaperPulse.Core.Models;
+using PaperPulse.Core.Services;
+
+namespace PaperPulse.Tests
+{
+    public static class Program
+    {
+        private static int _passed;
+        private static readonly List<string> Failures = new List<string>();
+
+        private static void Expect(bool condition, string message)
+        {
+            if (condition)
+            {
+                _passed++;
+            }
+            else
+            {
+                Failures.Add(message);
+                Console.Error.WriteLine($"  [FAIL] {message}");
+            }
+        }
+
+        public static int Main()
+        {
+            Console.WriteLine("=== PaperPulse for Windows Automated Core Test Suite ===");
+
+            TestTimeEngineAndDst();
+            TestDomainOrderAndBundledSeeds();
+            TestConferenceMultiRoundAndCollisionFreeAcceptance();
+            TestEmseHtmlSlugParserAndFeedDiffNeutrality();
+            TestRfc5545IcsFoldingAndUidDedup();
+            TestQuickCommandRelayLockAndPdfInspector();
+            TestStoreNeutralityAndPaperJourneyLifecycle();
+
+            if (Failures.Count > 0)
+            {
+                Console.Error.WriteLine($"\nFAILED: {Failures.Count} test(s) failed, {_passed} passed.");
+                return 1;
+            }
+
+            Console.WriteLine($"\nALL TESTS PASSED [{_passed}/{_passed}] — PaperPulse.Core verified 100% green.");
+            return 0;
+        }
+
+        private static void TestTimeEngineAndDst()
+        {
+            // 1. AoE (UTC-12) -> Beijing UTC+8 (+20h rollover)
+            var aoe = DeadlineTimeEngine.ParseDeadlineDate("2026-08-01 23:59:59", "AoE");
+            Expect(aoe != null, "AoE deadline should parse");
+            var bjTz = TimeZoneInfo.CreateCustomTimeZone("BJ", TimeSpan.FromHours(8), "Beijing", "BJ");
+            Expect(DeadlineTimeEngine.FormatLocalDeadline(aoe!.Value, bjTz) == "2026-08-02 19:59",
+                "AoE 2026-08-01 23:59:59 must convert to 2026-08-02 19:59 UTC+8");
+
+            // 2. PT winter (PST UTC-8) vs summer (PDT UTC-7)
+            var ptWinter = DeadlineTimeEngine.ParseDeadlineDate("2026-01-15 23:59:59", "PT");
+            var ptSummer = DeadlineTimeEngine.ParseDeadlineDate("2026-07-15 23:59:59", "PT");
+            Expect(ptWinter != null && ptWinter.Value.Offset == TimeSpan.FromHours(-8),
+                $"Winter PT must be UTC-8 (PST), got {ptWinter?.Offset}");
+            Expect(ptSummer != null && ptSummer.Value.Offset == TimeSpan.FromHours(-7),
+                $"Summer PT must be UTC-7 (PDT), got {ptSummer?.Offset}");
+
+            // 3. Compact 4-digit offset UTC+0800 & invalid UTC+99 fallback
+            var compact8 = DeadlineTimeEngine.ParseDeadlineDate("2026-09-10 18:00:00", "UTC+0800");
+            Expect(compact8 != null && compact8.Value.Offset == TimeSpan.FromHours(8),
+                "UTC+0800 must parse to +08:00");
+            var invalid99 = DeadlineTimeEngine.ParseTimeZone("UTC+99");
+            Expect(invalid99.BaseUtcOffset == TimeSpan.FromHours(-12),
+                "Out-of-range UTC+99 must safely fall back to AoE (-12:00)");
+
+            // 4. Dynamic timezone label
+            var nycTz = TimeZoneInfo.CreateCustomTimeZone("NYC", TimeSpan.FromHours(-5), "NYC", "NYC");
+            Expect(DeadlineTimeEngine.LocalTimeZoneLabel(aoe.Value, bjTz) == "北京时间",
+                "UTC+8 must display '北京时间'");
+            Expect(DeadlineTimeEngine.LocalTimeZoneLabel(aoe.Value, nycTz).Contains("UTC-5"),
+                "Non-UTC+8 timezone must display dynamic local offset label");
+        }
+
+        private static void TestDomainOrderAndBundledSeeds()
+        {
+            // 5. Official CCF 1-10 order: DS, NW, SC, SE, DB, CT, CG, AI, HI, MX
+            var expectedOrder = new[]
+            {
+                CCFDomain.DS, CCFDomain.NW, CCFDomain.SC, CCFDomain.SE, CCFDomain.DB,
+                CCFDomain.CT, CCFDomain.CG, CCFDomain.AI, CCFDomain.HI, CCFDomain.MX
+            };
+            Expect(DomainAndRankExtensions.AllDomains.SequenceEqual(expectedOrder),
+                "CCFDomain.AllDomains must strictly follow CCF official 1-10 directory order (DS..MX)");
+
+            var tmpDir = Path.Combine(Path.GetTempPath(), $"PPTests-{Guid.NewGuid():N}");
+            try
+            {
+                var svc = new PaperPulseDataService(tmpDir);
+                var snap = svc.LoadInitialSnapshot();
+
+                // 6. Bundled manifest resources verification
+                Expect(snap.Conferences.Count >= 380, $"Expected >= 380 bundled CCF conferences, got {snap.Conferences.Count}");
+                Expect(snap.Journals.Count >= 145, $"Expected >= 145 bundled CCF journals across 10 domains, got {snap.Journals.Count}");
+                Expect(snap.SpecialIssues.Count >= 20, $"Expected >= 20 bundled cross-domain special issues, got {snap.SpecialIssues.Count}");
+
+                // Every one of the 10 CCF domains must have bundled journals AND special issues
+                foreach (var dom in DomainAndRankExtensions.AllDomains)
+                {
+                    Expect(snap.Journals.Any(j => j.Domain == dom), $"Missing bundled journals for domain {dom}");
+                    Expect(snap.SpecialIssues.Any(s => s.Domain == dom), $"Missing bundled special issues for domain {dom}");
+                }
+
+                // 7. SC/fse vs SE/fse conference_key collision-free disambiguation
+                Expect(snap.AcceptanceMap.ContainsKey("SC/fse") && snap.AcceptanceMap.ContainsKey("SE/fse"),
+                    "AcceptanceMap must disambiguate SC/fse (Fast Software Encryption) and SE/fse (Foundations of Software Engineering)");
+                Expect(!snap.AcceptanceMap.ContainsKey("FSE"),
+                    "Ambiguous bare title 'FSE' must NOT pollute AcceptanceMap");
+            }
+            finally
+            {
+                try { Directory.Delete(tmpDir, recursive: true); } catch { }
+            }
+        }
+
+        private static void TestConferenceMultiRoundAndCollisionFreeAcceptance()
+        {
+            var now = new DateTimeOffset(2026, 4, 15, 0, 0, 0, TimeSpan.Zero);
+
+            // Multi-cycle conference (Cycle 1 passed submission & awaiting notification; Cycle 2 & Cycle 3 upcoming) + TBD venue
+            var venues = new List<RawConferenceVenue>
+            {
+                new RawConferenceVenue
+                {
+                    Title = "CCS",
+                    Description = "ACM Conference on Computer and Communications Security",
+                    Sub = "SC",
+                    ConferenceKey = "SC/ccs",
+                    Rank = new RawRankInfo { Ccf = "A" },
+                    Confs = new List<RawConfEdition>
+                    {
+                        new RawConfEdition
+                        {
+                            Title = "CCS",
+                            Year = 2026,
+                            Id = "ccs26",
+                            Link = "https://www.sigsac.org/ccs/CCS2026/",
+                            Timezone = "AoE",
+                            Timeline = new List<RawTimelineNode>
+                            {
+                                new RawTimelineNode
+                                {
+                                    Comment = "First Cycle",
+                                    Deadline = "2026-01-14 23:59:59",
+                                    DecisionDeadline = "2026-05-01 23:59:59"
+                                },
+                                new RawTimelineNode
+                                {
+                                    Comment = "Second Cycle",
+                                    AbstractDeadline = "2026-04-22 23:59:59",
+                                    Deadline = "2026-04-29 23:59:59",
+                                    DecisionDeadline = "2026-07-18 23:59:59"
+                                }
+                            }
+                        }
+                    }
+                },
+                new RawConferenceVenue
+                {
+                    Title = "CVPR",
+                    Description = "IEEE/CVF Conference on Computer Vision and Pattern Recognition",
+                    Sub = "AI",
+                    ConferenceKey = "AI/cvpr",
+                    Rank = new RawRankInfo { Ccf = "A" },
+                    Confs = new List<RawConfEdition>
+                    {
+                        new RawConfEdition
+                        {
+                            Title = "CVPR",
+                            Year = 2026,
+                            Id = "cvpr26",
+                            Timezone = "PT",
+                            Timeline = new List<RawTimelineNode>
+                            {
+                                new RawTimelineNode
+                                {
+                                    Deadline = "TBD",
+                                    DecisionDeadline = "2026-06-20 23:59:59"
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+
+            var (subs, notifs) = DeadlineTimeEngine.ResolveConferenceItems(
+                venues,
+                new Dictionary<string, List<AcceptanceYearPoint>>(),
+                now);
+
+            Expect(subs.Count == 1 && subs[0].Abbr == "CCS" && subs[0].RoundComment == "Second Cycle",
+                "CCS Second Cycle upcoming submission must be resolved");
+            Expect(notifs.Count == 1 && notifs[0].Abbr == "CCS" && notifs[0].RoundComment == "First Cycle",
+                "CCS First Cycle upcoming decision notification must be resolved simultaneously");
+            Expect(notifs.All(n => n.Abbr != "CVPR"),
+                "TBD submission deadline must NOT leak premature decision notification");
+        }
+
+        private static void TestEmseHtmlSlugParserAndFeedDiffNeutrality()
+        {
+            const string sampleHtml = @"
+<h2 id=""open-calls-for-papers"">Open Calls for Papers</h2>
+<ul>
+  <li><a href=""/special_issues/2026_AI4SE.html"">AI for Software Reliability</a> (<del>March 1, 2026</del> submit by October 15, 2026)</li>
+</ul>";
+
+            var parsed = PaperPulseDataService.ParseEmseSpecialIssuesHtml(sampleHtml);
+            Expect(parsed.Count == 1, "EMSE HTML parser should extract open CFP entry");
+            Expect(parsed[0].Id == "si-emse-2026-ai4se" && parsed[0].IsExtended,
+                $"EMSE deterministic slug & IsExtended expected, got {parsed[0].Id} / {parsed[0].IsExtended}");
+
+            // Neutral Feed Diff: only AI enabled -> AI CCF-A update triggers notice, SE CCF-A update does NOT
+            var oldConfs = new List<RawConferenceVenue>
+            {
+                new RawConferenceVenue
+                {
+                    Title = "NeurIPS", Sub = "AI", Rank = new RawRankInfo { Ccf = "A" },
+                    Confs = new List<RawConfEdition> { new RawConfEdition { Year = 2025, Timeline = new List<RawTimelineNode>() } }
+                },
+                new RawConferenceVenue
+                {
+                    Title = "ICSE", Sub = "SE", Rank = new RawRankInfo { Ccf = "A" },
+                    Confs = new List<RawConfEdition> { new RawConfEdition { Year = 2025, Timeline = new List<RawTimelineNode>() } }
+                }
+            };
+            var newConfs = new List<RawConferenceVenue>
+            {
+                new RawConferenceVenue
+                {
+                    Title = "NeurIPS", Sub = "AI", Rank = new RawRankInfo { Ccf = "A" },
+                    Confs = new List<RawConfEdition> { new RawConfEdition { Year = 2026, Timeline = new List<RawTimelineNode>() } }
+                },
+                new RawConferenceVenue
+                {
+                    Title = "ICSE", Sub = "SE", Rank = new RawRankInfo { Ccf = "A" },
+                    Confs = new List<RawConfEdition> { new RawConfEdition { Year = 2026, Timeline = new List<RawTimelineNode>() } }
+                }
+            };
+
+            var diffs = PaperPulseDataService.DetectFeedChanges(
+                oldConfs,
+                newConfs,
+                Array.Empty<SpecialIssueNotice>(),
+                Array.Empty<SpecialIssueNotice>(),
+                new HashSet<string>(),
+                new HashSet<CCFDomain> { CCFDomain.AI });
+
+            Expect(diffs.Count == 1 && diffs[0].VenueTitle.StartsWith("NeurIPS"),
+                "Feed diff detection must strictly respect user's enabled domains with zero SE bias");
+        }
+
+        private static void TestRfc5545IcsFoldingAndUidDedup()
+        {
+            var item = new TrackedDisplayItem
+            {
+                Id = "conf-sub-AI-neurips26-0",
+                WatchKey = "conf:AI:NeurIPS",
+                Category = TrackedCategory.ConferenceSubmission,
+                Abbr = "NeurIPS",
+                FullName = "Annual Conference on Neural Information Processing Systems 超长中文学术会议描述用于验证UTF8字节折行边界安全性",
+                YearLabel = "2026",
+                Domain = CCFDomain.AI,
+                Rank = CCFRank.A,
+                MilestoneKind = MilestoneKind.PaperDeadline,
+                TargetDate = new DateTimeOffset(2026, 5, 22, 12, 0, 0, TimeSpan.Zero),
+                Link = "https://neurips.cc/"
+            };
+
+            // Pass duplicate items to verify UID deduplication
+            var ics = CalendarExportService.GenerateIcs(new[] { item, item });
+            var lines = ics.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+            Expect(lines.All(line => Encoding.UTF8.GetByteCount(line) <= 75),
+                "Every RFC 5545 .ics line must be <= 75 UTF-8 octets");
+            var veventCount = lines.Count(l => l == "BEGIN:VEVENT");
+            Expect(veventCount == 1, $"Duplicate items must be deduplicated by VEVENT UID, got {veventCount}");
+        }
+
+        private static void TestQuickCommandRelayLockAndPdfInspector()
+        {
+            var catalog = new List<VenueCatalogEntry>
+            {
+                new VenueCatalogEntry { Abbr = "ISSTA", Domain = CCFDomain.SE, Rank = CCFRank.A },
+                new VenueCatalogEntry { Abbr = "IS", Domain = CCFDomain.DB, Rank = CCFRank.B },
+                new VenueCatalogEntry { Abbr = "CSCW (JCSCW)", Domain = CCFDomain.HI, Rank = CCFRank.B },
+                new VenueCatalogEntry { Abbr = "TPAMI", Domain = CCFDomain.AI, Rank = CCFRank.A }
+            };
+            var now = new DateTimeOffset(2026, 6, 1, 10, 0, 0, TimeSpan.FromHours(8));
+
+            // Exact match "+ is" must resolve to "IS" (DB/B), NOT hijacked by prefix "ISSTA" (SE/A)!
+            var cmdIs = QuickCommandParser.Parse("+ is r1 30d", catalog, now);
+            Expect(cmdIs != null && cmdIs.VenueAbbr == "IS" && cmdIs.Domain == CCFDomain.DB,
+                $"`+ is` must exact-match IS (DB), got {cmdIs?.VenueAbbr}");
+
+            // Parenthesized alias "+ jcscw" must match "CSCW (JCSCW)"
+            var cmdAlias = QuickCommandParser.Parse("+ jcscw r2 21d", catalog, now);
+            Expect(cmdAlias != null && cmdAlias.VenueAbbr == "CSCW (JCSCW)" && cmdAlias.EventKind == SubmissionEventKind.MinorRevision,
+                "`+ jcscw` must match parenthesized alias CSCW (JCSCW)");
+
+            // Hard Abstract Lock 96h warning
+            var lockItem = new TrackedDisplayItem
+            {
+                Id = "lock-1",
+                WatchKey = "conf:AI:AAAI",
+                Category = TrackedCategory.ConferenceSubmission,
+                Abbr = "AAAI",
+                FullName = "AAAI",
+                Domain = CCFDomain.AI,
+                Rank = CCFRank.A,
+                MilestoneKind = MilestoneKind.AbstractDeadline,
+                TargetDate = now.AddHours(48),
+                Stages = new List<LifecycleStagePoint>
+                {
+                    new LifecycleStagePoint { Id = "abs", Kind = MilestoneKind.AbstractDeadline, Label = "摘要", Date = now.AddHours(48), IsCurrent = true },
+                    new LifecycleStagePoint { Id = "paper", Kind = MilestoneKind.PaperDeadline, Label = "全文", Date = now.AddDays(9) }
+                }
+            };
+            Expect(DeadlineTimeEngine.HasHardAbstractLockWarning(lockItem, now),
+                "Abstract deadline within 96h before distinct paper deadline must trigger Hard Abstract Lock");
+
+            // LocalPdfPageInspector test on synthetic 12-page PDF
+            var tmpPdf = Path.Combine(Path.GetTempPath(), $"paper-{Guid.NewGuid():N}.pdf");
+            try
+            {
+                File.WriteAllText(tmpPdf, "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Count 12 /Kids [] >> endobj\n%%EOF", Encoding.ASCII);
+                var status = LocalPdfPageInspector.Inspect(tmpPdf, pageLimit: 10);
+                Expect(status != null && status.CurrentPageCount == 12 && status.IsOverLimit,
+                    "LocalPdfPageInspector must detect 12/10 over-limit PDF accurately");
+            }
+            finally
+            {
+                try { File.Delete(tmpPdf); } catch { }
+            }
+        }
+
+        private static void TestStoreNeutralityAndPaperJourneyLifecycle()
+        {
+            var tmpDir = Path.Combine(Path.GetTempPath(), $"PPStore-{Guid.NewGuid():N}");
+            try
+            {
+                var svc = new PaperPulseDataService(tmpDir);
+                var store = new PaperPulseStore(svc);
+
+                // 1. Fresh user defaults: ALL 10 domains enabled, zero pre-watched venues, strictly chronological conference sorting
+                Expect(store.Preferences.EnabledDomains.Count == 10, "Fresh install must enable all 10 CCF domains");
+                Expect(store.Preferences.WatchedVenueKeys.Count == 0, "Fresh install must have zero domain-biased watched venues");
+                for (var i = 1; i < store.ConferenceItems.Count; i++)
+                {
+                    var prev = store.ConferenceItems[i - 1].TargetDate ?? DateTimeOffset.MaxValue;
+                    var curr = store.ConferenceItems[i].TargetDate ?? DateTimeOffset.MaxValue;
+                    if (curr < prev)
+                    {
+                        Expect(false, $"ConferenceItems must be strictly chronological with zero SE sorting boost (index {i})");
+                        break;
+                    }
+                }
+                _passed++;
+
+                // 2. Multi-stage ResearchWorkProject journey: NeurIPS -> Reject -> TPAMI -> Major Revision -> Accepted -> Archive & Restore
+                var t0 = DateTimeOffset.Now.AddDays(-60);
+                var work = store.CreateResearchWork(
+                    "SparseMoE: 动态路由专家推理加速",
+                    "NeurIPS",
+                    CCFDomain.AI,
+                    CCFRank.A,
+                    SubmissionEventKind.Submitted,
+                    t0,
+                    "#2048",
+                    null,
+                    "首投 NeurIPS 主会",
+                    null);
+
+                store.AppendJourneyEvent(work.Id, SubmissionEventKind.Rejected, t0.AddDays(40), "NeurIPS", CCFDomain.AI, CCFRank.A, "#2048", "5/4/4", "转投期刊扩展实验", null);
+                store.AppendJourneyEvent(work.Id, SubmissionEventKind.MajorRevision, t0.AddDays(50), "TPAMI", CCFDomain.AI, CCFRank.A, "TPAMI-26-99", "Major", "收到一审大修", DateTimeOffset.Now.AddDays(30));
+                store.AppendJourneyEvent(work.Id, SubmissionEventKind.Accepted, DateTimeOffset.Now, "TPAMI", CCFDomain.AI, CCFRank.A, "TPAMI-26-99", "Accept", "二审正式录用", null);
+
+                var refreshed = store.ResearchWorks.First(w => w.Id == work.Id);
+                Expect(refreshed.VenueTrailSummary == "NeurIPS ➔ TPAMI", $"Expected 'NeurIPS ➔ TPAMI', got '{refreshed.VenueTrailSummary}'");
+                Expect(refreshed.IsAccepted && refreshed.Events.Count == 4, "Work should be marked Accepted with 4 journey milestones");
+
+                // Archive & Restore round-trip
+                store.ToggleWorkArchived(work.Id);
+                Expect(store.PersonalRevisionItems.Count == 0 && store.ArchivedWorkItems.Count == 1,
+                    "Archived work must move cleanly from PersonalRevisionItems to ArchivedWorkItems");
+
+                store.ToggleWorkArchived(work.Id);
+                Expect(store.PersonalRevisionItems.Count == 1 && store.ArchivedWorkItems.Count == 0,
+                    "Restored work must return cleanly to PersonalRevisionItems");
+            }
+            finally
+            {
+                try { Directory.Delete(tmpDir, recursive: true); } catch { }
+            }
+        }
+    }
+}

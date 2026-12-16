@@ -83,6 +83,26 @@ public struct InteractiveGlassRectsKey: PreferenceKey {
     }
 }
 
+public struct DomainPopoverButtonRectKey: PreferenceKey {
+    public static var defaultValue: CGRect = .zero
+    public static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if !next.isEmpty {
+            value = next
+        }
+    }
+}
+
+public struct DomainPopoverMenuRectKey: PreferenceKey {
+    public static var defaultValue: CGRect = .zero
+    public static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if !next.isEmpty {
+            value = next
+        }
+    }
+}
+
 // MARK: - True Behind-Window Desktop Wallpaper Blur (Per-Island NSVisualEffectView)
 
 public struct BehindWindowBlurView: NSViewRepresentable {

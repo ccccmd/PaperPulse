@@ -1,0 +1,64 @@
+name: Build & Verify PaperPulse for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'windows/**'
+      - 'Sources/PaperPulseCore/Resources/**'
+      - '.github/workflows/build-windows.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows x64 Self-Contained Build, Tests & WPF Snapshots
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build, Run Core + Window Mechanics Tests, Render Snapshots & Package Zip
+        shell: pwsh
+        run: ./windows/scripts/build_windows.ps1
+
+      - name: Upload Windows WPF 2x Retina Snapshots Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: paperpulse-windows-snapshots
+          path: dist/win-snapshots/*.png
+          if-no-files-found: error
+
+      - name: Upload PaperPulse-Windows-x64.zip Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaperPulse-Windows-x64
+          path: dist/PaperPulse-Windows-x64.zip
+          if-no-files-found: error
+
+      - name: Publish PaperPulse-Windows-x64.zip to GitHub Release v2.0.0
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $releaseExists = $true
+          gh release view v2.0.0 *> $null
+          if ($LASTEXITCODE -ne 0) {
+            $releaseExists = $false
+          }
+          if ($releaseExists) {
+            gh release upload v2.0.0 dist/PaperPulse-Windows-x64.zip --clobber
+            Write-Host "Uploaded PaperPulse-Windows-x64.zip to Release v2.0.0" -ForegroundColor Green
+          } else {
+            Write-Host "Release v2.0.0 not found; skipping release upload." -ForegroundColor Yellow
+          }

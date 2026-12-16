@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>PaperPulse.Core</RootNamespace>
+    <AssemblyName>PaperPulse.Core</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\Sources\PaperPulseCore\Resources\allconf_seed.json">
+      <LogicalName>PaperPulse.Core.Resources.allconf_seed.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\Sources\PaperPulseCore\Resources\allacc_seed.json">
+      <LogicalName>PaperPulse.Core.Resources.allacc_seed.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\Sources\PaperPulseCore\Resources\ccf_journals_all10.json">
+      <LogicalName>PaperPulse.Core.Resources.ccf_journals_all10.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\Sources\PaperPulseCore\Resources\special_issues_seed.json">
+      <LogicalName>PaperPulse.Core.Resources.special_issues_seed.json</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+</Project>

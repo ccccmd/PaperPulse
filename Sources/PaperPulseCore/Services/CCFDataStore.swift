@@ -739,6 +739,7 @@ public final class CCFDataStore: ObservableObject {
             prefilledTargetDeadline = suggestedDeadline(forVenueAbbr: rep)
         }
         isExpanded = true
+        isShowingDomainPopover = false
         isShowingSettings = false
         isShowingAddRevision = true
     }

@@ -14,6 +14,8 @@ public final class PanelInteractionState: ObservableObject {
     public static let magneticSnapZone: CGFloat = 46
 
     @Published public var interactiveRects: [CGRect] = []
+    public var domainPopoverButtonRect: CGRect = .zero
+    public var domainPopoverMenuRect: CGRect = .zero
     @Published public var flipDetailToLeft: Bool = false
     @Published public var previewSnapSide: EdgeDockSide = .none
     @Published public var isEdgeTucked: Bool = false
@@ -56,16 +58,90 @@ public final class PanelInteractionState: ObservableObject {
     public weak var store: CCFDataStore?
 
     private var autoHideTimer: Timer?
+    private var globalMouseDownMonitor: Any?
+    private var appResignActiveObserver: NSObjectProtocol?
     private var cursorOutsideTicks: Int = 0
     private var lastTuckTimestamp: Date = .distantPast
 
     public init() {
         startAutoHideMonitor()
+        startOutsideDomainPopoverDismissMonitors()
     }
 
     public func invalidateTimers() {
         autoHideTimer?.invalidate()
         autoHideTimer = nil
+        if let monitor = globalMouseDownMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalMouseDownMonitor = nil
+        }
+        if let observer = appResignActiveObserver {
+            NotificationCenter.default.removeObserver(observer)
+            appResignActiveObserver = nil
+        }
+    }
+
+    public func isPointInsideDomainPopoverMenu(_ canvasPoint: CGPoint) -> Bool {
+        guard store?.isShowingDomainPopover == true, !domainPopoverMenuRect.isEmpty else {
+            return false
+        }
+        return domainPopoverMenuRect.insetBy(dx: -2, dy: -2).contains(canvasPoint)
+    }
+
+    public func isPointInsideDomainPopoverButton(_ canvasPoint: CGPoint) -> Bool {
+        guard !domainPopoverButtonRect.isEmpty else {
+            return false
+        }
+        return domainPopoverButtonRect.insetBy(dx: -3, dy: -3).contains(canvasPoint)
+    }
+
+    public func isPointInsideDomainPopoverOrToggle(_ canvasPoint: CGPoint) -> Bool {
+        isPointInsideDomainPopoverMenu(canvasPoint) || isPointInsideDomainPopoverButton(canvasPoint)
+    }
+
+    public func dismissDomainPopoverAnimated() {
+        guard let store, store.isShowingDomainPopover else { return }
+        withAnimation(GlassTheme.quintOutAnimation) {
+            store.isShowingDomainPopover = false
+        }
+    }
+
+    private func startOutsideDomainPopoverDismissMonitors() {
+        globalMouseDownMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      !self.disableWindowStatePersistence,
+                      let store = self.store,
+                      store.isShowingDomainPopover else {
+                    return
+                }
+                if let panel = self.panel, panel.isVisible {
+                    let mouseScreen = NSEvent.mouseLocation
+                    let winFrame = panel.frame
+                    let canvasPt = CGPoint(
+                        x: mouseScreen.x - winFrame.minX,
+                        y: winFrame.maxY - mouseScreen.y
+                    )
+                    if self.isPointInsideDomainPopoverOrToggle(canvasPt) {
+                        return
+                    }
+                }
+                self.dismissDomainPopoverAnimated()
+            }
+        }
+
+        appResignActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, !self.disableWindowStatePersistence else { return }
+                self.dismissDomainPopoverAnimated()
+            }
+        }
     }
 
     public var currentMainIslandWidth: CGFloat {
@@ -379,6 +455,7 @@ public final class PanelInteractionState: ObservableObject {
         panel?.resetDragStateIfNeeded()
         store?.pinnedItem = nil
         store?.hoveredItem = nil
+        store?.isShowingDomainPopover = false
         panel?.orderOut(nil)
     }
 
@@ -588,6 +665,7 @@ public final class FloatingGlassPanel: NSPanel {
 
     private var isEligibleForDrag: Bool = false
     public private(set) var isActivelyDraggingWindow: Bool = false
+    private var shouldDismissDomainPopoverOnMouseUp: Bool = false
     private var mouseDownScreenPoint: NSPoint = .zero
     private var windowOriginAtMouseDown: NSPoint = .zero
 
@@ -641,6 +719,7 @@ public final class FloatingGlassPanel: NSPanel {
             isActivelyDraggingWindow = false
         }
         isEligibleForDrag = false
+        shouldDismissDomainPopoverOnMouseUp = false
     }
 
     public override func orderOut(_ sender: Any?) {
@@ -667,10 +746,30 @@ public final class FloatingGlassPanel: NSPanel {
 
     // MARK: - Unified AppKit Event Interceptor (Full-Panel Drag + Text Focus + Right-Click Menu + Esc Hierarchy)
 
+    private func canvasPoint(for event: NSEvent) -> CGPoint {
+        CGPoint(
+            x: event.locationInWindow.x,
+            y: Self.canvasSize.height - event.locationInWindow.y
+        )
+    }
+
     public override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown:
+            let pt = canvasPoint(for: event)
+            let isOutsideDomainPopover: Bool = {
+                guard let state = interactionState,
+                      state.store?.isShowingDomainPopover == true else {
+                    return false
+                }
+                return !state.isPointInsideDomainPopoverOrToggle(pt)
+            }()
+
             if event.modifierFlags.contains(.control) {
+                shouldDismissDomainPopoverOnMouseUp = false
+                if isOutsideDomainPopover {
+                    interactionState?.dismissDomainPopoverAnimated()
+                }
                 onRequestContextMenu?(event)
                 return
             }
@@ -679,15 +778,21 @@ public final class FloatingGlassPanel: NSPanel {
                 // Ensure nonactivating NSPanel promotes to key window so native TextField double-click & cursor positioning work seamlessly
                 interactionState?.focusWindowForTextInput()
             }
-            if shouldBypassWindowDrag(for: hitView) {
+            let bypassDrag = shouldBypassWindowDrag(for: hitView)
+            if bypassDrag {
                 isEligibleForDrag = false
+                shouldDismissDomainPopoverOnMouseUp = false
             } else {
                 isEligibleForDrag = true
                 isActivelyDraggingWindow = false
                 mouseDownScreenPoint = NSEvent.mouseLocation
                 windowOriginAtMouseDown = self.frame.origin
+                shouldDismissDomainPopoverOnMouseUp = isOutsideDomainPopover
             }
             super.sendEvent(event)
+            if bypassDrag && isOutsideDomainPopover {
+                interactionState?.dismissDomainPopoverAnimated()
+            }
 
         case .leftMouseDragged:
             guard isEligibleForDrag else {
@@ -730,20 +835,55 @@ public final class FloatingGlassPanel: NSPanel {
             super.sendEvent(event)
 
         case .leftMouseUp:
+            let dismissAfterUp = shouldDismissDomainPopoverOnMouseUp
+            shouldDismissDomainPopoverOnMouseUp = false
             if isActivelyDraggingWindow {
                 NSCursor.pop()
                 isActivelyDraggingWindow = false
                 isEligibleForDrag = false
                 interactionState?.completeWindowDrag()
+                if dismissAfterUp {
+                    interactionState?.dismissDomainPopoverAnimated()
+                }
                 return
             }
             isEligibleForDrag = false
             super.sendEvent(event)
+            if dismissAfterUp {
+                interactionState?.dismissDomainPopoverAnimated()
+            }
+
+        case .rightMouseDown:
+            let pt = canvasPoint(for: event)
+            if let state = interactionState,
+               state.store?.isShowingDomainPopover == true,
+               !state.isPointInsideDomainPopoverOrToggle(pt) {
+                state.dismissDomainPopoverAnimated()
+            }
+            super.sendEvent(event)
 
         case .rightMouseUp:
             if contentView?.hitTest(event.locationInWindow) != nil {
+                let pt = canvasPoint(for: event)
+                if interactionState?.isPointInsideDomainPopoverMenu(pt) == true {
+                    super.sendEvent(event)
+                    return
+                }
+                if interactionState?.store?.isShowingDomainPopover == true,
+                   interactionState?.isPointInsideDomainPopoverOrToggle(pt) == false {
+                    interactionState?.dismissDomainPopoverAnimated()
+                }
                 onRequestContextMenu?(event)
                 return
+            }
+            super.sendEvent(event)
+
+        case .otherMouseDown:
+            let pt = canvasPoint(for: event)
+            if let state = interactionState,
+               state.store?.isShowingDomainPopover == true,
+               !state.isPointInsideDomainPopoverOrToggle(pt) {
+                state.dismissDomainPopoverAnimated()
             }
             super.sendEvent(event)
 
@@ -758,7 +898,7 @@ public final class FloatingGlassPanel: NSPanel {
                     store.isShowingSettings = false
                     return
                 } else if store.isShowingDomainPopover {
-                    store.isShowingDomainPopover = false
+                    interactionState?.dismissDomainPopoverAnimated()
                     return
                 } else if !store.searchText.isEmpty {
                     store.searchText = ""

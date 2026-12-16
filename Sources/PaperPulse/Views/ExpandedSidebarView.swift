@@ -42,19 +42,27 @@ public struct ExpandedSidebarView: View {
                         .padding(.horizontal, 14)
                         .padding(.bottom, 9)
 
+                    if store.isShowingDomainPopover {
+                        domainFilterMatrix
+                            .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+                            .background(
+                                GeometryReader { geo in
+                                    Color.clear.preference(
+                                        key: DomainPopoverMenuRectKey.self,
+                                        value: geo.frame(in: .named("WindowCanvas"))
+                                    )
+                                }
+                            )
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 9)
+                    }
+
                     Divider()
                         .overlay(Color.white.opacity(0.09))
 
-                    // Main Accordion Scroll List (includes Domain Matrix & Active Sprint HUD so opening both never cramps the list)
+                    // Main Accordion Scroll List (Domain Matrix stays frozen above Divider; Active Sprint HUD scrolls cleanly with list)
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 6) {
-                            if store.isShowingDomainPopover {
-                                domainFilterMatrix
-                                    .padding(.horizontal, 12)
-                                    .padding(.top, 4)
-                                    .transition(.opacity.combined(with: .move(edge: .top)))
-                            }
-
                             if let sprint = store.activeSprint {
                                 activeSprintCabinHUD(sprint)
                                     .padding(.horizontal, 12)
@@ -235,6 +243,7 @@ public struct ExpandedSidebarView: View {
                 HapticEngine.alignmentClick()
                 store.pinnedItem = nil
                 store.hoveredItem = nil
+                store.isShowingDomainPopover = false
                 withAnimation(GlassTheme.quintOutAnimation) {
                     store.isExpanded = false
                 }
@@ -614,6 +623,14 @@ public struct ExpandedSidebarView: View {
                 )
             }
             .buttonStyle(.plain)
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: DomainPopoverButtonRectKey.self,
+                        value: geo.frame(in: .named("WindowCanvas"))
+                    )
+                }
+            )
         }
     }
 
@@ -1320,6 +1337,7 @@ public struct ExpandedSidebarView: View {
     private var bottomActionStrip: some View {
         HStack(spacing: 6) {
             Button {
+                store.isShowingDomainPopover = false
                 store.isShowingAddRevision = false
                 store.isShowingSettings = true
             } label: {

@@ -424,6 +424,55 @@ final class PaperPulseAppDelegate: NSObject, NSApplicationDelegate {
         interactionState.toggleVisibilityFromShortcutOrMenuBar()
         verify(panel.isVisible == true, "Shortcut / Menu Bar toggle restores hidden panel onto screen")
 
+        // 6. Frozen top domain menu ("SC学科") & click-outside dismissal
+        store.isExpanded = true
+        store.preferences.enabledDomains = [.SC]
+        store.expandedSections = Set(SidebarSection.allCases)
+        store.isShowingDomainPopover = true
+        panel.contentView?.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+
+        let btnRect = interactionState.domainPopoverButtonRect
+        let menuRect = interactionState.domainPopoverMenuRect
+        verify(!btnRect.isEmpty && !menuRect.isEmpty,
+               "Domain filter button (\(btnRect)) and frozen menu (\(menuRect)) report valid hit rects")
+        verify(menuRect.minY >= btnRect.maxY - 2.0 && menuRect.minY <= btnRect.maxY + 24.0,
+               "Domain filter menu stays frozen directly beneath quickFilterStrip (btnMaxY=\(btnRect.maxY), menuMinY=\(menuRect.minY))")
+
+        // Click inside menu header/background keeps menu open
+        let insideCanvasPt = CGPoint(x: menuRect.minX + 18, y: menuRect.minY + 14)
+        let insideWinLoc = NSPoint(x: insideCanvasPt.x, y: FloatingGlassPanel.canvasSize.height - insideCanvasPt.y)
+        if let downIn = NSEvent.mouseEvent(
+            with: .leftMouseDown, location: insideWinLoc, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+            context: nil, eventNumber: 101, clickCount: 1, pressure: 1.0
+        ), let upIn = NSEvent.mouseEvent(
+            with: .leftMouseUp, location: insideWinLoc, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime + 0.02, windowNumber: panel.windowNumber,
+            context: nil, eventNumber: 102, clickCount: 1, pressure: 0.0
+        ) {
+            panel.sendEvent(downIn)
+            panel.sendEvent(upIn)
+        }
+        verify(store.isShowingDomainPopover == true, "Clicking inside domain menu keeps it expanded")
+
+        // Click outside menu (e.g., list area below menu) collapses it without clicking the 'SC学科' button
+        let outsideCanvasPt = CGPoint(x: menuRect.midX, y: min(FloatingGlassPanel.canvasSize.height - 80, menuRect.maxY + 60))
+        let outsideWinLoc = NSPoint(x: outsideCanvasPt.x, y: FloatingGlassPanel.canvasSize.height - outsideCanvasPt.y)
+        if let downOut = NSEvent.mouseEvent(
+            with: .leftMouseDown, location: outsideWinLoc, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime + 0.05, windowNumber: panel.windowNumber,
+            context: nil, eventNumber: 103, clickCount: 1, pressure: 1.0
+        ), let upOut = NSEvent.mouseEvent(
+            with: .leftMouseUp, location: outsideWinLoc, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime + 0.07, windowNumber: panel.windowNumber,
+            context: nil, eventNumber: 104, clickCount: 1, pressure: 0.0
+        ) {
+            panel.sendEvent(downOut)
+            panel.sendEvent(upOut)
+        }
+        verify(store.isShowingDomainPopover == false, "Clicking outside domain menu collapses it automatically")
+
         return allPassed
     }
 }

@@ -53,6 +53,9 @@ public final class StatusBarController: NSObject {
     }
 
     @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {
+        if store.isShowingDomainPopover {
+            interactionState.dismissDomainPopoverAnimated()
+        }
         let event = NSApp.currentEvent
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
             let menu = buildControlMenu()
@@ -180,6 +183,7 @@ public final class StatusBarController: NSObject {
 
     @objc private func toggleExpandWidthAction() {
         interactionState.showPanelFromMenuBarOrHotkey()
+        store.isShowingDomainPopover = false
         store.isExpanded.toggle()
         if store.isExpanded {
             interactionState.ensureExpandedIslandWithinScreenBounds()
@@ -240,6 +244,7 @@ public final class StatusBarController: NSObject {
     @objc private func openSettingsAction() {
         interactionState.showPanelFromMenuBarOrHotkey()
         store.isExpanded = true
+        store.isShowingDomainPopover = false
         store.isShowingAddRevision = false
         store.isShowingSettings = true
     }

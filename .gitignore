@@ -10,6 +10,12 @@ DerivedData/
 # Packaged app output (published via GitHub Releases / built locally via scripts/build_app.sh)
 dist/
 
+# .NET / Windows WPF build artifacts
+**/bin/
+**/obj/
+.vs/
+*.user
+
 # macOS system files
 .DS_Store
 .AppleDouble

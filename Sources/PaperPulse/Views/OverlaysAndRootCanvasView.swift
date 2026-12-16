@@ -52,6 +52,12 @@ public struct RootDesktopGlassCanvasView: View {
         .onPreferenceChange(InteractiveGlassRectsKey.self) { rects in
             interactionState.interactiveRects = rects
         }
+        .onPreferenceChange(DomainPopoverButtonRectKey.self) { rect in
+            interactionState.domainPopoverButtonRect = rect
+        }
+        .onPreferenceChange(DomainPopoverMenuRectKey.self) { rect in
+            interactionState.domainPopoverMenuRect = rect
+        }
     }
 
     @ViewBuilder
