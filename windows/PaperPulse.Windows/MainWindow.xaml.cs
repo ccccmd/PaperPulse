@@ -1069,6 +1069,11 @@ namespace PaperPulse.Windows
                     Store.HoveredItem = null;
                     RebuildVisuals();
                 }
+                else if (Store.IsShowingCalendarView)
+                {
+                    Store.CloseCalendarView();
+                    RebuildVisuals();
+                }
                 else
                 {
                     Hide();
@@ -1310,19 +1315,33 @@ namespace PaperPulse.Windows
                 var hasUrgent = items.Any(x => DeadlineTimeEngine.IsUrgent(x.TargetDate, Store.Now));
                 var btn = CreateRailIconButton(
                     sec.SectionGlyph(),
-                    Store.ActiveSection == sec,
+                    !Store.IsShowingCalendarView && Store.ActiveSection == sec,
                     hasUrgent,
                     $"{sec.SectionTitle()} ({items.Count})",
                     () =>
                     {
+                        Store.IsShowingCalendarView = false;
                         Store.ActiveSection = captured;
                         Store.ExpandedSections.Add(captured);
                         Store.IsExpanded = true;
                         RebuildVisuals();
                     });
-                btn.Margin = new Thickness(0, 3, 0, 3);
+                btn.Margin = new Thickness(0, 2.5, 0, 2.5);
                 secStack.Children.Add(btn);
             }
+
+            var calRailBtn = CreateRailIconButton(
+                "📅",
+                Store.IsShowingCalendarView,
+                false,
+                "学术脉搏日历（关注会议 & 投稿记录）",
+                () =>
+                {
+                    Store.OpenCalendarView();
+                    RebuildVisuals();
+                });
+            calRailBtn.Margin = new Thickness(0, 2.5, 0, 2.5);
+            secStack.Children.Add(calRailBtn);
             col.Children.Add(secStack);
 
             var snapRim = _magneticSnapPreview != EdgeDockSide.None ? GlassTheme.EmeraldColor : (Color?)null;
@@ -1844,6 +1863,28 @@ namespace PaperPulse.Windows
             DockPanel.SetDock(header, Dock.Top);
             dock.Children.Add(header);
 
+            // Bottom Action Bar (shared across both List mode and Calendar mode)
+            var bottomBar = BuildSidebarBottomBar();
+            bottomBar.Margin = new Thickness(0, 8, 0, 0);
+            DockPanel.SetDock(bottomBar, Dock.Bottom);
+            dock.Children.Add(bottomBar);
+
+            if (Store.IsShowingCalendarView)
+            {
+                var calBody = CalendarPulseBuilder.BuildCalendarBody(
+                    Store,
+                    () =>
+                    {
+                        var dt = Store.SelectedCalendarDay.ToLocalDateTime(12, 0);
+                        Store.OpenQuickAddRevision(overrideEventDate: new DateTimeOffset(dt));
+                        RebuildVisuals();
+                    },
+                    () => _hoveredChartYear = null,
+                    RebuildVisuals);
+                dock.Children.Add(calBody);
+                return dock;
+            }
+
             // 2. Search & Quick Command Bar (Persistent TextBox!)
             var searchBlock = BuildSearchAndCommandBar();
             searchBlock.Margin = new Thickness(0, 9, 0, 0);
@@ -1874,13 +1915,7 @@ namespace PaperPulse.Windows
                 dock.Children.Add(diffBanner);
             }
 
-            // 6. Bottom Action Bar
-            var bottomBar = BuildSidebarBottomBar();
-            bottomBar.Margin = new Thickness(0, 8, 0, 0);
-            DockPanel.SetDock(bottomBar, Dock.Bottom);
-            dock.Children.Add(bottomBar);
-
-            // 7. Center: Left Temporal Horizon Optical Spine + 5-Section Accordion ScrollViewer
+            // 6. Center: Left Temporal Horizon Optical Spine + 5-Section Accordion ScrollViewer
             _dynamicListAndSpineHost = new ContentControl
             {
                 Margin = new Thickness(0, 8, 0, 0),
@@ -1942,19 +1977,33 @@ namespace PaperPulse.Windows
 
             var subLabel = Store.IsPrivacyMaskActive
                 ? "🔒 组会隐私保护开启中"
-                : $"CCF {Store.Preferences.EnabledDomains.Count}/10 类学科脉搏";
+                : (Store.IsShowingCalendarView ? "📅 学术脉搏月历" : $"CCF {Store.Preferences.EnabledDomains.Count}/10 类学科脉搏");
             titleCol.Children.Add(new TextBlock
             {
                 Text = subLabel,
                 FontFamily = GlassTheme.UiFont,
                 FontSize = 9.5,
-                Foreground = Store.IsPrivacyMaskActive ? GlassTheme.LockAmberBrush : GlassTheme.TextMutedBrush
+                Foreground = Store.IsPrivacyMaskActive
+                    ? GlassTheme.LockAmberBrush
+                    : (Store.IsShowingCalendarView ? GlassTheme.EmeraldBrush : GlassTheme.TextMutedBrush)
             });
             brandRow.Children.Add(titleCol);
             bar.Children.Add(brandRow);
 
-            // Right Micro Controls: Privacy Shield, Edge Tuck, Pin Cycle, Collapse Rail, Hide
+            // Right Micro Controls: Calendar, Privacy Shield, Edge Tuck, Pin Cycle, Collapse Rail, Hide
             var ctrlRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+            ctrlRow.Children.Add(CreateHeaderIconBtn(
+                "📅",
+                Store.IsShowingCalendarView,
+                Store.IsShowingCalendarView
+                    ? "返回手风琴分类列表视图"
+                    : "打开学术脉搏日历（关注会议全周期 & 个人投稿记录）",
+                () =>
+                {
+                    Store.ToggleCalendarView();
+                    RebuildVisuals();
+                }));
 
             ctrlRow.Children.Add(CreateHeaderIconBtn(
                 Store.IsPrivacyMaskActive ? "🔒" : "👁",
@@ -2012,13 +2061,13 @@ namespace PaperPulse.Windows
         {
             var b = new Border
             {
-                Width = 25,
-                Height = 25,
-                CornerRadius = new CornerRadius(8),
+                Width = 24,
+                Height = 24,
+                CornerRadius = new CornerRadius(7.5),
                 Background = highlighted ? GlassTheme.AlphaBrush(GlassTheme.EmeraldColor, 0.16) : GlassTheme.WhiteAlpha(0.06),
                 BorderBrush = highlighted ? GlassTheme.AlphaBrush(GlassTheme.EmeraldColor, 0.42) : GlassTheme.WhiteAlpha(0.11),
                 BorderThickness = new Thickness(0.8),
-                Margin = new Thickness(3.5, 0, 0, 0),
+                Margin = new Thickness(3.0, 0, 0, 0),
                 Cursor = Cursors.Hand,
                 Tag = "Interactive",
                 ToolTip = tooltip,
@@ -2026,7 +2075,7 @@ namespace PaperPulse.Windows
                 {
                     Text = glyph,
                     FontFamily = GlassTheme.UiFont,
-                    FontSize = 11.2,
+                    FontSize = 10.8,
                     FontWeight = FontWeights.Bold,
                     Foreground = highlighted ? GlassTheme.EmeraldBrush : GlassTheme.TextSecondaryBrush,
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -2914,8 +2963,45 @@ namespace PaperPulse.Windows
 
             if (!isExpanded) return secBlock;
 
-            // Sub-header controls for Journals or Personal Works
-            if (section == SidebarSection.Journals)
+            // Sub-header controls for Overview, Journals, or Personal Works
+            if (section == SidebarSection.Overview)
+            {
+                var watchedCalBar = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Background = GlassTheme.WhiteAlpha(0.045),
+                    BorderBrush = GlassTheme.WhiteAlpha(0.10),
+                    BorderThickness = new Thickness(0.75),
+                    Padding = new Thickness(8, 5, 8, 5),
+                    Margin = new Thickness(0, 5, 0, 3),
+                    Cursor = Cursors.Hand,
+                    Tag = "Interactive",
+                    ToolTip = "在月历网格上查看全部已关注会议与特刊的四阶段时间轴",
+                    Child = new DockPanel
+                    {
+                        LastChildFill = false,
+                        Children =
+                        {
+                            new TextBlock
+                            {
+                                Text = "📅 关注会议日历（摘要 / 全文 / Rebuttal / 放榜）",
+                                FontFamily = GlassTheme.UiFont,
+                                FontSize = 9.9,
+                                FontWeight = FontWeights.Medium,
+                                Foreground = GlassTheme.TextSecondaryBrush
+                            }
+                        }
+                    }
+                };
+                watchedCalBar.MouseLeftButtonUp += (_, e) =>
+                {
+                    e.Handled = true;
+                    Store.OpenCalendarView(CalendarScopeFilter.WatchedVenues);
+                    RebuildVisuals();
+                };
+                secBlock.Children.Add(watchedCalBar);
+            }
+            else if (section == SidebarSection.Journals)
             {
                 var subGrid = new Grid { Margin = new Thickness(0, 5, 0, 4) };
                 subGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -2951,12 +3037,21 @@ namespace PaperPulse.Windows
                             Store.ShowArchivedWorks = !Store.ShowArchivedWorks;
                             RebuildVisuals();
                         });
-                    archToggle.Margin = new Thickness(5, 0, 0, 0);
+                    archToggle.Margin = new Thickness(4, 0, 0, 0);
                     DockPanel.SetDock(archToggle, Dock.Right);
                     revBar.Children.Add(archToggle);
                 }
 
-                var newWorkBtn = CreateSubTabBtn("⊕ 新建科研工作 / 记录进展", true, () =>
+                var calSubBtn = CreateSubTabBtn("📅 投稿日历", false, () =>
+                {
+                    Store.OpenCalendarView(CalendarScopeFilter.PersonalSubmissions);
+                    RebuildVisuals();
+                });
+                calSubBtn.Margin = new Thickness(4, 0, 0, 0);
+                DockPanel.SetDock(calSubBtn, Dock.Right);
+                revBar.Children.Add(calSubBtn);
+
+                var newWorkBtn = CreateSubTabBtn("⊕ 新建工作 / 记进展", true, () =>
                 {
                     Store.OpenQuickAddRevision();
                     RebuildVisuals();
@@ -3519,7 +3614,38 @@ namespace PaperPulse.Windows
                 win.CelebrationCanvas.Children.Clear();
                 GlassTheme.UpdateCursorSpecularForAll(canvasRoot, null);
 
-                Console.WriteLine($"PASS Rendered 5 Windows 2x Retina snapshots into {outDir}");
+                // 6. Academic Pulse Calendar (Watched Conferences 4-Stage + Personal Submission History & Deadlines + Dual-Island Detail)
+                var curYm = CalendarDayKey.FromDate(DateTimeOffset.Now);
+                var sameMonthConfs = store.ConferenceItems.Concat(store.NotificationItems)
+                    .Where(item => item.Stages.Any(st =>
+                        st.Date.HasValue &&
+                        CalendarDayKey.FromDate(st.Date.Value).Year == curYm.Year &&
+                        CalendarDayKey.FromDate(st.Date.Value).Month == curYm.Month))
+                    .Take(3)
+                    .ToList();
+                foreach (var c in sameMonthConfs)
+                {
+                    store.Preferences.WatchedVenueKeys.Add(c.WatchKey);
+                }
+                store.CreateResearchWork(
+                    "ZeroCopy-RPC: 面向 CXL 共享内存池的低延迟序列化协议",
+                    "OSDI",
+                    CCFDomain.DS,
+                    CCFRank.A,
+                    SubmissionEventKind.AbstractRegistered,
+                    DateTimeOffset.Now.AddDays(-8),
+                    "#309",
+                    null,
+                    "完成 OSDI 摘要注册与作者冲突声明",
+                    DateTimeOffset.Now.AddDays(6));
+                store.RecomputeAll();
+                store.DismissToast();
+                store.OpenCalendarView(CalendarScopeFilter.All, DateTimeOffset.Now, store.PersonalRevisionItems.FirstOrDefault());
+                win.RebuildVisuals();
+                win.DrawLiveEcgFrame(0.56);
+                SaveElementSnapshot(canvasRoot, 700, 700, Path.Combine(outDir, "win_6_academic_calendar.png"));
+
+                Console.WriteLine($"PASS Rendered 6 Windows 2x Retina snapshots into {outDir}");
                 return 0;
             }
             finally

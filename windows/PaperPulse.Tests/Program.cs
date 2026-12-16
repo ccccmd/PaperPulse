@@ -412,6 +412,84 @@ namespace PaperPulse.Tests
                 var hasExpired = MotionEffectsMath.TryEvaluateParticle(seeds[0], 1.60, 700, 700, out _);
                 Expect(seeds.Count == 38 && hasMid && midFrame.Opacity > 0.7 && !hasExpired,
                     "Celebration foil confetti must generate 38 deterministic 3D particles and self-terminate cleanly");
+
+                // 4. Academic Pulse Calendar Engine (AoE -> UTC+8 Day Bucketing, Watched 4-Stage Dedup, Personal Submission History & Scope Filtering)
+                var tzUtc8 = TimeZoneInfo.CreateCustomTimeZone("UTC+8", TimeSpan.FromHours(8), "UTC+8", "UTC+8");
+                var aoeDeadline = DeadlineTimeEngine.ParseDeadlineDate("2026-08-01 23:59:59", "AoE")!.Value;
+                var localDay = CalendarDayKey.FromDate(aoeDeadline, tzUtc8);
+                Expect(localDay == new CalendarDayKey(2026, 8, 2),
+                    $"AoE deadline 2026-08-01 23:59:59 must bucket into UTC+8 day 2026-08-02, got {localDay.Year}-{localDay.Month}-{localDay.Day}");
+
+                var prevDec = AcademicCalendarEngine.StepMonth(2026, 1, -1);
+                var nextJan = AcademicCalendarEngine.StepMonth(2026, 12, 1);
+                Expect(prevDec.Year == 2025 && prevDec.Month == 12 && nextJan.Year == 2027 && nextJan.Month == 1,
+                    "AcademicCalendarEngine.StepMonth must roll cleanly across Dec <-> Jan year boundaries");
+
+                var calNow = new DateTimeOffset(2026, 8, 10, 12, 0, 0, TimeSpan.FromHours(8));
+                var dAbs = new DateTimeOffset(2026, 8, 4, 23, 59, 59, TimeSpan.FromHours(8));
+                var dPap = new DateTimeOffset(2026, 8, 11, 23, 59, 59, TimeSpan.FromHours(8));
+                var dReb = new DateTimeOffset(2026, 8, 20, 23, 59, 59, TimeSpan.FromHours(8));
+                var dDec = new DateTimeOffset(2026, 8, 28, 23, 59, 59, TimeSpan.FromHours(8));
+                var watchedConf = new TrackedDisplayItem
+                {
+                    Id = "conf-sub-DS-osdi26",
+                    WatchKey = "conf:DS:OSDI",
+                    Category = TrackedCategory.ConferenceSubmission,
+                    Abbr = "OSDI",
+                    FullName = "USENIX Symposium on Operating Systems Design and Implementation",
+                    YearLabel = "2026",
+                    Domain = CCFDomain.DS,
+                    Rank = CCFRank.A,
+                    MilestoneKind = MilestoneKind.PaperDeadline,
+                    TargetDate = dPap,
+                    Stages = new List<LifecycleStagePoint>
+                    {
+                        new LifecycleStagePoint { Id = "s1", Kind = MilestoneKind.AbstractDeadline, Label = "摘要", Date = dAbs, IsCompleted = true },
+                        new LifecycleStagePoint { Id = "s2", Kind = MilestoneKind.PaperDeadline, Label = "全文", Date = dPap, IsCurrent = true },
+                        new LifecycleStagePoint { Id = "s3", Kind = MilestoneKind.RebuttalDeadline, Label = "Rebuttal", Date = dReb },
+                        new LifecycleStagePoint { Id = "s4", Kind = MilestoneKind.DecisionNotification, Label = "放榜", Date = dDec }
+                    }
+                };
+                var calWork = new ResearchWorkProject
+                {
+                    Id = "w-cal-1",
+                    Title = "CXL-KVCache",
+                    CurrentVenueAbbr = "TPAMI",
+                    Domain = CCFDomain.AI,
+                    CurrentRank = CCFRank.A,
+                    NextDeadline = new DateTimeOffset(2026, 8, 25, 23, 59, 59, TimeSpan.FromHours(8)),
+                    CreatedAt = dAbs,
+                    Events = new List<SubmissionJourneyEvent>
+                    {
+                        new SubmissionJourneyEvent { Kind = SubmissionEventKind.Submitted, Timestamp = dAbs, VenueAbbr = "NeurIPS", Rank = CCFRank.A, Note = "初投" },
+                        new SubmissionJourneyEvent { Kind = SubmissionEventKind.Accepted, Timestamp = new DateTimeOffset(2026, 8, 18, 10, 0, 0, TimeSpan.FromHours(8)), VenueAbbr = "TPAMI", Rank = CCFRank.A, Note = "录用" }
+                    }
+                };
+                var watchedSet = new HashSet<string> { "conf:DS:OSDI" };
+                var snapAll = AcademicCalendarEngine.BuildSnapshot(
+                    2026, 8, new CalendarDayKey(2026, 8, 18), CalendarScopeFilter.All,
+                    watchedSet, new[] { watchedConf }, new[] { watchedConf }, Array.Empty<TrackedDisplayItem>(),
+                    Array.Empty<TrackedDisplayItem>(), new[] { calWork }, calNow, tzUtc8);
+
+                Expect(snapAll.Cells.Count == 42 && snapAll.WatchedMonthCount == 4 && snapAll.PersonalMonthCount == 3,
+                    $"CalendarViewSnapshot must build 42-cell grid with 4 watched + 3 personal nodes, got {snapAll.Cells.Count}/{snapAll.WatchedMonthCount}/{snapAll.PersonalMonthCount}");
+
+                var aug18Cell = snapAll.Cells.FirstOrDefault(c => c.DayKey == new CalendarDayKey(2026, 8, 18));
+                Expect(aug18Cell != null && aug18Cell.HasAcceptedCelebration && snapAll.SelectedDayEntries.Count == 1,
+                    "Accepted paper milestone must set HasAcceptedCelebration on 2026-08-18 cell");
+
+                var snapWatchedOnly = AcademicCalendarEngine.BuildSnapshot(
+                    2026, 8, new CalendarDayKey(2026, 8, 11), CalendarScopeFilter.WatchedVenues,
+                    watchedSet, new[] { watchedConf }, Array.Empty<TrackedDisplayItem>(), Array.Empty<TrackedDisplayItem>(),
+                    Array.Empty<TrackedDisplayItem>(), new[] { calWork }, calNow, tzUtc8);
+                var snapPersonalOnly = AcademicCalendarEngine.BuildSnapshot(
+                    2026, 8, new CalendarDayKey(2026, 8, 18), CalendarScopeFilter.PersonalSubmissions,
+                    watchedSet, new[] { watchedConf }, Array.Empty<TrackedDisplayItem>(), Array.Empty<TrackedDisplayItem>(),
+                    Array.Empty<TrackedDisplayItem>(), new[] { calWork }, calNow, tzUtc8);
+
+                Expect(snapWatchedOnly.WatchedMonthCount == 4 && snapWatchedOnly.PersonalMonthCount == 0 &&
+                       snapPersonalOnly.WatchedMonthCount == 0 && snapPersonalOnly.PersonalMonthCount == 3,
+                    "Calendar scope filter must cleanly isolate Watched Conferences (4) vs Personal Submissions (3)");
             }
             finally
             {

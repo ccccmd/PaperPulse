@@ -172,6 +172,17 @@ namespace PaperPulse.Windows.Interop
             var widthTitle = _store.IsExpanded ? "收起为微缩环形窄胶囊" : "展开完整侧边栏";
             menu.Items.Add(widthTitle, null, (_, _) => _window.Dispatcher.Invoke(_onToggleExpandWidth));
 
+            var calItem = new WinForms.ToolStripMenuItem("📅 学术脉搏日历（关注会议 & 投稿记录）")
+            {
+                Checked = _store.IsShowingCalendarView
+            };
+            calItem.Click += (_, _) => _window.Dispatcher.Invoke(() =>
+            {
+                if (!_window.IsVisible) _onToggleVisibility();
+                _store.ToggleCalendarView();
+            });
+            menu.Items.Add(calItem);
+
             menu.Items.Add(new WinForms.ToolStripSeparator());
 
             var leftItem = new WinForms.ToolStripMenuItem("⇤ 吸附到屏幕左侧边缘")

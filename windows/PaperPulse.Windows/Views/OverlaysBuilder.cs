@@ -33,7 +33,7 @@ namespace PaperPulse.Windows.Views
             VenueAbbr = store.PrefilledRevisionVenue;
             Domain = store.PrefilledRevisionDomain;
             Rank = store.PrefilledRevisionRank;
-            EventDate = DateTime.Today;
+            EventDate = store.PrefilledEventDate?.LocalDateTime.Date ?? DateTime.Today;
             ManuscriptId = string.Empty;
             ReviewScores = string.Empty;
             Notes = string.Empty;

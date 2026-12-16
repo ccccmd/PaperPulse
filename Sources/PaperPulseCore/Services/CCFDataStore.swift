@@ -48,8 +48,14 @@ public final class CCFDataStore: ObservableObject {
     @Published public var prefilledRevisionDomain: CCFDomain = .DS
     @Published public var prefilledRevisionRank: CCFRank = .A
     @Published public var prefilledTargetDeadline: Date?
+    @Published public var prefilledEventDate: Date?
     @Published public var isShowingSettings: Bool = false
     @Published public var isShowingDomainPopover: Bool = false
+    @Published public var isShowingCalendarView: Bool = false
+    @Published public var calendarScope: CalendarScopeFilter = .all
+    @Published public var calendarYear: Int = CalendarDayKey(date: Date()).year
+    @Published public var calendarMonth: Int = CalendarDayKey(date: Date()).month
+    @Published public var selectedCalendarDay: CalendarDayKey = CalendarDayKey(date: Date())
 
     // Data & Preferences
     @Published public var preferences: UserPreferences {
@@ -727,27 +733,32 @@ public final class CCFDataStore: ObservableObject {
         Task { await scheduleSystemNotifications() }
     }
 
-    /// 打开新建科研工作 或 为现有工作记录新投稿进展的玻璃面板（默认预填完全中立：优先最近关注或即将截稿的启用学科会议）
-    public func openQuickAddRevision(for item: TrackedDisplayItem? = nil, appendToWorkID: String? = nil) {
+    /// 打开新建科研工作 或 为现有工作记录新投稿进展的玻璃面板（默认预填完全中立：优先最近关注或即将截稿的启用学科会议；亦支持从日历某日直接预填日期）
+    public func openQuickAddRevision(
+        for item: TrackedDisplayItem? = nil,
+        appendToWorkID: String? = nil,
+        overrideEventDate: Date? = nil
+    ) {
         editingWorkIDForNewEvent = appendToWorkID
+        prefilledEventDate = overrideEventDate
         if let workID = appendToWorkID,
            let work = researchWorks.first(where: { $0.id == workID }) {
             prefilledRevisionVenue = item?.abbr ?? work.currentVenueAbbr
             prefilledRevisionDomain = item?.domain ?? work.domain
             prefilledRevisionRank = item?.rank ?? work.currentRank
-            prefilledTargetDeadline = item?.targetDate
+            prefilledTargetDeadline = item?.targetDate ?? overrideEventDate
         } else if let item {
             if let work = item.workProject {
                 editingWorkIDForNewEvent = work.id
                 prefilledRevisionVenue = work.currentVenueAbbr
                 prefilledRevisionDomain = work.domain
                 prefilledRevisionRank = work.currentRank
-                prefilledTargetDeadline = work.nextDeadline
+                prefilledTargetDeadline = overrideEventDate ?? work.nextDeadline
             } else {
                 prefilledRevisionVenue = item.abbr
                 prefilledRevisionDomain = item.domain
                 prefilledRevisionRank = item.rank
-                prefilledTargetDeadline = item.targetDate
+                prefilledTargetDeadline = item.targetDate ?? overrideEventDate
             }
         } else if let nearestWatchedOrUpcoming = overviewItems.first(where: { $0.category != .personalRevision })
                     ?? conferenceItems.first(where: { $0.rank == .A })
@@ -755,19 +766,161 @@ public final class CCFDataStore: ObservableObject {
             prefilledRevisionVenue = nearestWatchedOrUpcoming.abbr
             prefilledRevisionDomain = nearestWatchedOrUpcoming.domain
             prefilledRevisionRank = nearestWatchedOrUpcoming.rank
-            prefilledTargetDeadline = nearestWatchedOrUpcoming.targetDate
+            prefilledTargetDeadline = overrideEventDate ?? nearestWatchedOrUpcoming.targetDate
         } else {
             let fallbackDomain = CCFDomain.allCases.first(where: { preferences.enabledDomains.contains($0) }) ?? .DS
             let rep = fallbackDomain.representativeVenueAbbr
             prefilledRevisionVenue = rep
             prefilledRevisionDomain = fallbackDomain
             prefilledRevisionRank = .A
-            prefilledTargetDeadline = suggestedDeadline(forVenueAbbr: rep)
+            prefilledTargetDeadline = overrideEventDate ?? suggestedDeadline(forVenueAbbr: rep)
         }
         isExpanded = true
         isShowingDomainPopover = false
         isShowingSettings = false
         isShowingAddRevision = true
+    }
+
+    // MARK: - Academic Pulse Calendar State & Linkage
+
+    public func currentCalendarSnapshot(timeZone: TimeZone = .current) -> CalendarViewSnapshot {
+        AcademicCalendarEngine.buildSnapshot(
+            year: calendarYear,
+            month: calendarMonth,
+            selectedDay: selectedCalendarDay,
+            scope: calendarScope,
+            watchedVenueKeys: preferences.watchedVenueKeys,
+            conferences: unfilteredConferences,
+            notifications: unfilteredNotifications,
+            specialIssues: unfilteredSpecialIssues,
+            fallbackOverviewItems: overviewItems,
+            researchWorks: researchWorks,
+            now: now,
+            timeZone: timeZone
+        )
+    }
+
+    public func resolveDisplayItem(byID id: String?) -> TrackedDisplayItem? {
+        guard let id, !id.isEmpty else { return nil }
+        let masterPool = unfilteredActiveWorks
+            + unfilteredArchivedWorks
+            + unfilteredConferences
+            + unfilteredNotifications
+            + unfilteredSpecialIssues
+            + unfilteredJournals
+        return masterPool.first(where: { $0.id == id })
+    }
+
+    public func openCalendarView(
+        scope: CalendarScopeFilter? = nil,
+        focusDate: Date? = nil,
+        pinLinkedItem: TrackedDisplayItem? = nil
+    ) {
+        if let scope {
+            calendarScope = scope
+        }
+        isExpanded = true
+        isShowingDomainPopover = false
+        isShowingSettings = false
+        isShowingAddRevision = false
+        isShowingCalendarView = true
+
+        if let focusDate {
+            let key = CalendarDayKey(date: focusDate)
+            calendarYear = key.year
+            calendarMonth = key.month
+            selectedCalendarDay = key
+        } else {
+            autoFocusNearestCalendarEntryIfMonthEmpty()
+        }
+
+        if let pinLinkedItem {
+            pinnedItem = pinLinkedItem
+        }
+    }
+
+    public func closeCalendarView() {
+        isShowingCalendarView = false
+    }
+
+    public func toggleCalendarView() {
+        if isShowingCalendarView {
+            closeCalendarView()
+        } else {
+            openCalendarView()
+        }
+    }
+
+    public func setCalendarScope(_ scope: CalendarScopeFilter) {
+        calendarScope = scope
+        autoFocusNearestCalendarEntryIfMonthEmpty()
+    }
+
+    public func stepCalendarMonth(_ delta: Int) {
+        let nextYM = AcademicCalendarEngine.stepMonth(year: calendarYear, month: calendarMonth, delta: delta)
+        calendarYear = nextYM.year
+        calendarMonth = nextYM.month
+
+        let today = CalendarDayKey(date: now)
+        if today.year == nextYM.year && today.month == nextYM.month {
+            selectedCalendarDay = today
+        } else {
+            let snap = currentCalendarSnapshot()
+            if let firstEntry = snap.monthEntries.first {
+                selectedCalendarDay = firstEntry.dayKey
+            } else {
+                selectedCalendarDay = CalendarDayKey(year: nextYM.year, month: nextYM.month, day: 1)
+            }
+        }
+    }
+
+    public func jumpCalendarToToday() {
+        let today = CalendarDayKey(date: now)
+        calendarYear = today.year
+        calendarMonth = today.month
+        selectedCalendarDay = today
+    }
+
+    public func jumpCalendarToNearestEntry() {
+        let snap = currentCalendarSnapshot()
+        guard let target = AcademicCalendarEngine.nearestFocusEntry(in: snap.allEntries, now: now) else {
+            jumpCalendarToToday()
+            return
+        }
+        selectCalendarEntry(target)
+    }
+
+    public func selectCalendarDay(_ dayKey: CalendarDayKey, autoPinFirstEntry: Bool = true) {
+        calendarYear = dayKey.year
+        calendarMonth = dayKey.month
+        selectedCalendarDay = dayKey
+        if autoPinFirstEntry {
+            let snap = currentCalendarSnapshot()
+            if let first = snap.selectedDayEntries.first,
+               let resolved = resolveDisplayItem(byID: first.linkedDisplayItemID) {
+                pinnedItem = resolved
+            }
+        }
+    }
+
+    public func selectCalendarEntry(_ entry: CalendarEventEntry) {
+        calendarYear = entry.dayKey.year
+        calendarMonth = entry.dayKey.month
+        selectedCalendarDay = entry.dayKey
+        if let resolved = resolveDisplayItem(byID: entry.linkedDisplayItemID) {
+            pinnedItem = resolved
+        }
+    }
+
+    private func autoFocusNearestCalendarEntryIfMonthEmpty() {
+        let snap = currentCalendarSnapshot()
+        guard snap.monthEntries.isEmpty,
+              let target = AcademicCalendarEngine.nearestFocusEntry(in: snap.allEntries, now: now) else {
+            return
+        }
+        calendarYear = target.dayKey.year
+        calendarMonth = target.dayKey.month
+        selectedCalendarDay = target.dayKey
     }
 
     private func nonEmpty(_ raw: String?) -> String? {

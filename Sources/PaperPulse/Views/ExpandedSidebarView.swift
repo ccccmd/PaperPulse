@@ -34,49 +34,58 @@ public struct ExpandedSidebarView: View {
                     .help("按住面板任意空白处拖拽移动，拖至屏幕左右边缘自动磁吸")
 
                     headerBar
-                    searchAndQuickCommandBar
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 9)
 
-                    quickFilterStrip
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 9)
+                    if store.isShowingCalendarView {
+                        Divider()
+                            .overlay(Color.white.opacity(0.09))
 
-                    if store.isShowingDomainPopover {
-                        domainFilterMatrix
-                            .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
-                            .background(
-                                GeometryReader { geo in
-                                    Color.clear.preference(
-                                        key: DomainPopoverMenuRectKey.self,
-                                        value: geo.frame(in: .named("WindowCanvas"))
-                                    )
-                                }
-                            )
+                        AcademicCalendarPulseView(store: store, interactionState: interactionState)
+                            .transition(.opacity)
+                    } else {
+                        searchAndQuickCommandBar
                             .padding(.horizontal, 14)
                             .padding(.bottom, 9)
-                    }
 
-                    Divider()
-                        .overlay(Color.white.opacity(0.09))
+                        quickFilterStrip
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 9)
 
-                    // Main Accordion Scroll List (Domain Matrix stays frozen above Divider; Active Sprint HUD scrolls cleanly with list)
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if let sprint = store.activeSprint {
-                                activeSprintCabinHUD(sprint)
-                                    .padding(.horizontal, 12)
-                                    .padding(.top, 2)
-                                    .transition(.opacity.combined(with: .move(edge: .top)))
-                            }
+                        if store.isShowingDomainPopover {
+                            domainFilterMatrix
+                                .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+                                .background(
+                                    GeometryReader { geo in
+                                        Color.clear.preference(
+                                            key: DomainPopoverMenuRectKey.self,
+                                            value: geo.frame(in: .named("WindowCanvas"))
+                                        )
+                                    }
+                                )
+                                .padding(.horizontal, 14)
+                                .padding(.bottom, 9)
+                        }
 
-                            VStack(alignment: .leading, spacing: 3) {
-                                ForEach(SidebarSection.allCases) { section in
-                                    accordionSectionView(section)
+                        Divider()
+                            .overlay(Color.white.opacity(0.09))
+
+                        // Main Accordion Scroll List (Domain Matrix stays frozen above Divider; Active Sprint HUD scrolls cleanly with list)
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                if let sprint = store.activeSprint {
+                                    activeSprintCabinHUD(sprint)
+                                        .padding(.horizontal, 12)
+                                        .padding(.top, 2)
+                                        .transition(.opacity.combined(with: .move(edge: .top)))
+                                }
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    ForEach(SidebarSection.allCases) { section in
+                                        accordionSectionView(section)
+                                    }
                                 }
                             }
+                            .padding(.vertical, 8)
                         }
-                        .padding(.vertical, 8)
                     }
 
                     Divider()
@@ -159,8 +168,8 @@ public struct ExpandedSidebarView: View {
         let isDocked = store.preferences.edgeDockSide != .none
         let privacyOn = store.isPrivacyMaskActive
 
-        return HStack(spacing: 5) {
-            HStack(spacing: 8) {
+        return HStack(spacing: 4) {
+            HStack(spacing: 7) {
                 LiveECGPulseBadgeView(
                     store: store,
                     interactionState: interactionState,
@@ -170,13 +179,13 @@ public struct ExpandedSidebarView: View {
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text("PaperPulse")
-                        .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                        .font(.system(size: 14.2, weight: .bold, design: .rounded))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(GlassTheme.textPrimary)
-                    Text(domainSubtitleText)
+                    Text(store.isShowingCalendarView ? "学术脉搏月历" : domainSubtitleText)
                         .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(GlassTheme.textMuted)
+                        .foregroundStyle(store.isShowingCalendarView ? GlassTheme.emerald : GlassTheme.textMuted)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -184,6 +193,20 @@ public struct ExpandedSidebarView: View {
             }
             .frame(height: 32)
             .help("按住拖拽移动；拖到屏幕左右边缘自动吸附")
+
+            // Academic Pulse Calendar Toggle (Watched Conferences & Personal Submissions)
+            headerIconButton(
+                symbol: "calendar",
+                isActive: store.isShowingCalendarView,
+                helpText: store.isShowingCalendarView
+                    ? "返回分类折叠列表视图"
+                    : "打开学术脉搏日历（关注会议全周期 & 个人投稿记录）"
+            ) {
+                HapticEngine.subtleTick()
+                withAnimation(GlassTheme.quintOutAnimation) {
+                    store.toggleCalendarView()
+                }
+            }
 
             // Group-Meeting Privacy Shield Toggle
             headerIconButton(
@@ -263,9 +286,9 @@ public struct ExpandedSidebarView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 10.8, weight: .semibold))
                 .foregroundStyle(isActive ? GlassTheme.emerald : GlassTheme.textSecondary)
-                .frame(width: 25, height: 25)
+                .frame(width: 24, height: 24)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(isActive ? GlassTheme.emerald.opacity(0.14) : Color.white.opacity(0.06))
@@ -841,6 +864,10 @@ public struct ExpandedSidebarView: View {
                         .padding(.leading, 14)
 
                     VStack(alignment: .leading, spacing: 3) {
+                        if section == .overview {
+                            watchedCalendarQuickBar
+                        }
+
                         if section == .notifications && !store.diffNotices.filter({ !$0.isRead }).isEmpty {
                             unreadDiffBanner
                         }
@@ -1288,23 +1315,58 @@ public struct ExpandedSidebarView: View {
         )
     }
 
+    private var watchedCalendarQuickBar: some View {
+        Button {
+            HapticEngine.subtleTick()
+            withAnimation(GlassTheme.quintOutAnimation) {
+                store.openCalendarView(scope: .watchedVenues)
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "calendar.badge.clock")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(GlassTheme.rankAGold)
+                Text("关注会议日历（摘要 / 全文 / Rebuttal / 放榜）")
+                    .font(.system(size: 10.2, weight: .medium))
+                    .lineLimit(1)
+                    .foregroundStyle(GlassTheme.textSecondary)
+                Spacer(minLength: 2)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(GlassTheme.textMuted)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.white.opacity(0.045))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .help("在月历网格上查看全部已关注会议与特刊的四阶段时间轴")
+    }
+
     private var revisionsHeaderControls: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             Button {
                 store.openQuickAddRevision()
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 4.5) {
                     Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(GlassTheme.emerald)
-                    Text("新建科研工作 / 记录进展")
-                        .font(.system(size: 11, weight: .medium))
+                    Text("新建工作 / 记进展")
+                        .font(.system(size: 10.6, weight: .medium))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(GlassTheme.textPrimary)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 8.5)
+                .padding(.horizontal, 8)
                 .padding(.vertical, 6)
                 .background(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -1316,6 +1378,35 @@ public struct ExpandedSidebarView: View {
                 )
             }
             .buttonStyle(.plain)
+
+            Button {
+                HapticEngine.subtleTick()
+                withAnimation(GlassTheme.quintOutAnimation) {
+                    store.openCalendarView(scope: .personalSubmissions)
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 9.8, weight: .semibold))
+                    Text("投稿日历")
+                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(GlassTheme.rankCCyan)
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(GlassTheme.rankCCyan.opacity(0.13))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(GlassTheme.rankCCyan.opacity(0.36), lineWidth: 0.8)
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+            .help("在月历上查看所有个人科研工作的历史投稿节点、录用纪念日与待办截止日")
 
             if store.archivedWorkCount > 0 || store.showArchivedWorks {
                 Button {

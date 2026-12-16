@@ -223,18 +223,71 @@ public struct FloatingDetailCardView: View {
                 }
 
                 if let work = item.workProject {
-                    Text("截止 \(DeadlineTimeEngine.formatLocalDeadline(target)) · 历时 \(work.elapsedDays(to: store.now)) 天")
-                        .font(.system(size: 10.8, weight: .medium).monospacedDigit())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.88)
-                        .foregroundStyle(GlassTheme.textSecondary)
+                    HStack(spacing: 5) {
+                        Text("截止 \(DeadlineTimeEngine.formatLocalDeadline(target)) · 历时 \(work.elapsedDays(to: store.now)) 天")
+                            .font(.system(size: 10.6, weight: .medium).monospacedDigit())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.86)
+                            .foregroundStyle(GlassTheme.textSecondary)
+
+                        if !isStaticShareRender {
+                            Spacer(minLength: 2)
+                            Button {
+                                HapticEngine.subtleTick()
+                                withAnimation(GlassTheme.quintOutAnimation) {
+                                    store.openCalendarView(scope: .personalSubmissions, focusDate: target, pinLinkedItem: item)
+                                }
+                            } label: {
+                                HStack(spacing: 2.5) {
+                                    Image(systemName: "calendar")
+                                        .font(.system(size: 8.8, weight: .bold))
+                                    Text("月历")
+                                        .font(.system(size: 9.2, weight: .semibold))
+                                }
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(GlassTheme.emerald)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(GlassTheme.emerald.opacity(0.14)))
+                            }
+                            .buttonStyle(.plain)
+                            .help("在学术脉搏日历中定位此截止日期")
+                        }
+                    }
                 } else {
                     let tzLabel = DeadlineTimeEngine.localTimeZoneLabel(for: target)
-                    Text("\(tzLabel) \(DeadlineTimeEngine.formatLocalDeadline(target)) · 原始 \(item.rawTimezone ?? "AoE")")
-                        .font(.system(size: 10.8, weight: .medium).monospacedDigit())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.88)
-                        .foregroundStyle(GlassTheme.textSecondary)
+                    HStack(spacing: 5) {
+                        Text("\(tzLabel) \(DeadlineTimeEngine.formatLocalDeadline(target)) · 原始 \(item.rawTimezone ?? "AoE")")
+                            .font(.system(size: 10.6, weight: .medium).monospacedDigit())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.86)
+                            .foregroundStyle(GlassTheme.textSecondary)
+
+                        if !isStaticShareRender {
+                            Spacer(minLength: 2)
+                            Button {
+                                HapticEngine.subtleTick()
+                                let targetScope: CalendarScopeFilter = (item.category == .personalRevision) ? .personalSubmissions : .all
+                                withAnimation(GlassTheme.quintOutAnimation) {
+                                    store.openCalendarView(scope: targetScope, focusDate: target, pinLinkedItem: item)
+                                }
+                            } label: {
+                                HStack(spacing: 2.5) {
+                                    Image(systemName: "calendar")
+                                        .font(.system(size: 8.8, weight: .bold))
+                                    Text("月历")
+                                        .font(.system(size: 9.2, weight: .semibold))
+                                }
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(GlassTheme.emerald)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(GlassTheme.emerald.opacity(0.14)))
+                            }
+                            .buttonStyle(.plain)
+                            .help("在学术脉搏日历中定位此日期")
+                        }
+                    }
 
                     if let round = item.roundComment, !round.isEmpty,
                        item.category == .conferenceSubmission || item.category == .notificationAndRebuttal {
@@ -323,40 +376,52 @@ public struct FloatingDetailCardView: View {
         )
     }
 
-    // MARK: - 4-Stage Conference Lifecycle Track
+    // MARK: - 4-Stage Conference Lifecycle Track (Clickable Stages Jump Directly to Pulse Calendar Day)
 
     private var lifecycleProgressTrack: some View {
         HStack(spacing: 2) {
             ForEach(Array(item.stages.enumerated()), id: \.element.id) { idx, stage in
-                VStack(spacing: 3) {
-                    HStack(spacing: 3) {
-                        Circle()
-                            .fill(
-                                stage.isCurrent
-                                ? GlassTheme.emerald
-                                : (stage.isCompleted ? GlassTheme.emerald.opacity(0.45) : Color.white.opacity(0.20))
-                            )
-                            .frame(width: 6.5, height: 6.5)
-                            .shadow(color: stage.isCurrent ? GlassTheme.emerald : .clear, radius: 4)
+                Button {
+                    guard !isStaticShareRender, let d = stage.date else { return }
+                    HapticEngine.subtleTick()
+                    withAnimation(GlassTheme.quintOutAnimation) {
+                        store.openCalendarView(scope: .all, focusDate: d, pinLinkedItem: item)
+                    }
+                } label: {
+                    VStack(spacing: 3) {
+                        HStack(spacing: 3) {
+                            Circle()
+                                .fill(
+                                    stage.isCurrent
+                                    ? GlassTheme.emerald
+                                    : (stage.isCompleted ? GlassTheme.emerald.opacity(0.45) : Color.white.opacity(0.20))
+                                )
+                                .frame(width: 6.5, height: 6.5)
+                                .shadow(color: stage.isCurrent ? GlassTheme.emerald : .clear, radius: 4)
 
-                        Text(stage.label)
-                            .font(.system(size: 9.5, weight: stage.isCurrent ? .bold : .medium))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .foregroundStyle(
-                                stage.isCurrent
-                                ? GlassTheme.emerald
-                                : (stage.isCompleted ? GlassTheme.textMuted : GlassTheme.textSecondary)
-                            )
+                            Text(stage.label)
+                                .font(.system(size: 9.5, weight: stage.isCurrent ? .bold : .medium))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(
+                                    stage.isCurrent
+                                    ? GlassTheme.emerald
+                                    : (stage.isCompleted ? GlassTheme.textMuted : GlassTheme.textSecondary)
+                                )
+                        }
+                        if let d = stage.date {
+                            Text(shortMonthDay(d))
+                                .font(.system(size: 9.5, weight: .regular, design: .rounded).monospacedDigit())
+                                .lineLimit(1)
+                                .foregroundStyle(stage.isCurrent ? GlassTheme.textPrimary : GlassTheme.textMuted)
+                        }
                     }
-                    if let d = stage.date {
-                        Text(shortMonthDay(d))
-                            .font(.system(size: 9.5, weight: .regular, design: .rounded).monospacedDigit())
-                            .lineLimit(1)
-                            .foregroundStyle(stage.isCurrent ? GlassTheme.textPrimary : GlassTheme.textMuted)
-                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity)
+                .buttonStyle(.plain)
+                .disabled(isStaticShareRender || stage.date == nil)
+                .help(stage.date != nil ? "点击在学术脉搏日历中定位「\(stage.label)」日期" : "")
 
                 if idx < item.stages.count - 1 {
                     Rectangle()
@@ -713,6 +778,29 @@ public struct FloatingDetailCardView: View {
                     .truncationMode(.middle)
                     .foregroundStyle(GlassTheme.textSecondary)
                 Spacer(minLength: 4)
+                if !isStaticShareRender {
+                    Button {
+                        HapticEngine.subtleTick()
+                        let focus = work.nextDeadline ?? work.latestEvent?.timestamp ?? store.now
+                        withAnimation(GlassTheme.quintOutAnimation) {
+                            store.openCalendarView(scope: .personalSubmissions, focusDate: focus, pinLinkedItem: item)
+                        }
+                    } label: {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: "calendar")
+                                .font(.system(size: 8.8, weight: .bold))
+                            Text("投稿日历")
+                                .font(.system(size: 9.3, weight: .semibold))
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(GlassTheme.rankCCyan)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(GlassTheme.rankCCyan.opacity(0.15)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("在学术脉搏日历中查看本工作的全部投稿轨迹节点")
+                }
                 Text("\(events.count) 步")
                     .font(.system(size: 9.5, weight: .bold, design: .rounded).monospacedDigit())
                     .lineLimit(1)
@@ -862,11 +950,22 @@ public struct FloatingDetailCardView: View {
 
                     Spacer(minLength: 2)
 
-                    Text(shortYearMonthDay(event.timestamp))
-                        .font(.system(size: 9.5, weight: .regular, design: .rounded).monospacedDigit())
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(GlassTheme.textMuted)
+                    Button {
+                        guard !isStaticShareRender else { return }
+                        HapticEngine.subtleTick()
+                        withAnimation(GlassTheme.quintOutAnimation) {
+                            store.openCalendarView(scope: .personalSubmissions, focusDate: event.timestamp, pinLinkedItem: item)
+                        }
+                    } label: {
+                        Text(shortYearMonthDay(event.timestamp))
+                            .font(.system(size: 9.5, weight: .regular, design: .rounded).monospacedDigit())
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(GlassTheme.textMuted)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isStaticShareRender)
+                    .help("点击在日历中定位此投稿节点日期")
 
                     if canDelete {
                         Button {

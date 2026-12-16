@@ -29,6 +29,11 @@ namespace PaperPulse.Core.Services
         private string? _editingWorkIdForNewEvent;
         private bool _isShowingSettings;
         private bool _isShowingDomainPopover;
+        private bool _isShowingCalendarView;
+        private CalendarScopeFilter _calendarScope = CalendarScopeFilter.All;
+        private int _calendarYear = CalendarDayKey.FromDate(DateTimeOffset.Now).Year;
+        private int _calendarMonth = CalendarDayKey.FromDate(DateTimeOffset.Now).Month;
+        private CalendarDayKey _selectedCalendarDay = CalendarDayKey.FromDate(DateTimeOffset.Now);
         private bool _isScreenMirrored;
         private DateTimeOffset _now = DateTimeOffset.Now;
         private bool _isSyncing;
@@ -49,6 +54,7 @@ namespace PaperPulse.Core.Services
         public CCFDomain PrefilledRevisionDomain { get; private set; } = CCFDomain.DS;
         public CCFRank PrefilledRevisionRank { get; private set; } = CCFRank.A;
         public DateTimeOffset? PrefilledTargetDeadline { get; private set; }
+        public DateTimeOffset? PrefilledEventDate { get; private set; }
 
         public UserPreferences Preferences { get; private set; }
         public List<ResearchWorkProject> ResearchWorks { get; private set; }
@@ -173,6 +179,36 @@ namespace PaperPulse.Core.Services
         {
             get => _isShowingDomainPopover;
             set { if (_isShowingDomainPopover != value) { _isShowingDomainPopover = value; NotifyChanged(); } }
+        }
+
+        public bool IsShowingCalendarView
+        {
+            get => _isShowingCalendarView;
+            set { if (_isShowingCalendarView != value) { _isShowingCalendarView = value; NotifyChanged(); } }
+        }
+
+        public CalendarScopeFilter CalendarScope
+        {
+            get => _calendarScope;
+            set { if (_calendarScope != value) { _calendarScope = value; NotifyChanged(); } }
+        }
+
+        public int CalendarYear
+        {
+            get => _calendarYear;
+            set { if (_calendarYear != value) { _calendarYear = value; NotifyChanged(); } }
+        }
+
+        public int CalendarMonth
+        {
+            get => _calendarMonth;
+            set { if (_calendarMonth != value) { _calendarMonth = value; NotifyChanged(); } }
+        }
+
+        public CalendarDayKey SelectedCalendarDay
+        {
+            get => _selectedCalendarDay;
+            set { if (_selectedCalendarDay != value) { _selectedCalendarDay = value; NotifyChanged(); } }
         }
 
         public DateTimeOffset Now => _now;
@@ -780,16 +816,20 @@ namespace PaperPulse.Core.Services
             ShowToast("已删除该科研工作档案");
         }
 
-        public void OpenQuickAddRevision(TrackedDisplayItem? item = null, string? appendToWorkId = null)
+        public void OpenQuickAddRevision(
+            TrackedDisplayItem? item = null,
+            string? appendToWorkId = null,
+            DateTimeOffset? overrideEventDate = null)
         {
             EditingWorkIdForNewEvent = appendToWorkId;
+            PrefilledEventDate = overrideEventDate;
             if (!string.IsNullOrEmpty(appendToWorkId) &&
                 ResearchWorks.FirstOrDefault(w => w.Id == appendToWorkId) is { } targetWork)
             {
                 PrefilledRevisionVenue = item?.Abbr ?? targetWork.CurrentVenueAbbr;
                 PrefilledRevisionDomain = item?.Domain ?? targetWork.Domain;
                 PrefilledRevisionRank = item?.Rank ?? targetWork.CurrentRank;
-                PrefilledTargetDeadline = item?.TargetDate;
+                PrefilledTargetDeadline = item?.TargetDate ?? overrideEventDate;
             }
             else if (item != null)
             {
@@ -799,14 +839,14 @@ namespace PaperPulse.Core.Services
                     PrefilledRevisionVenue = item.WorkProject.CurrentVenueAbbr;
                     PrefilledRevisionDomain = item.WorkProject.Domain;
                     PrefilledRevisionRank = item.WorkProject.CurrentRank;
-                    PrefilledTargetDeadline = item.WorkProject.NextDeadline;
+                    PrefilledTargetDeadline = overrideEventDate ?? item.WorkProject.NextDeadline;
                 }
                 else
                 {
                     PrefilledRevisionVenue = item.Abbr;
                     PrefilledRevisionDomain = item.Domain;
                     PrefilledRevisionRank = item.Rank;
-                    PrefilledTargetDeadline = item.TargetDate;
+                    PrefilledTargetDeadline = item.TargetDate ?? overrideEventDate;
                 }
             }
             else
@@ -819,7 +859,7 @@ namespace PaperPulse.Core.Services
                     PrefilledRevisionVenue = nearest.Abbr;
                     PrefilledRevisionDomain = nearest.Domain;
                     PrefilledRevisionRank = nearest.Rank;
-                    PrefilledTargetDeadline = nearest.TargetDate;
+                    PrefilledTargetDeadline = overrideEventDate ?? nearest.TargetDate;
                 }
                 else
                 {
@@ -828,7 +868,7 @@ namespace PaperPulse.Core.Services
                     PrefilledRevisionVenue = rep;
                     PrefilledRevisionDomain = fallbackDom;
                     PrefilledRevisionRank = CCFRank.A;
-                    PrefilledTargetDeadline = SuggestedDeadline(rep);
+                    PrefilledTargetDeadline = overrideEventDate ?? SuggestedDeadline(rep);
                 }
             }
 
@@ -836,6 +876,185 @@ namespace PaperPulse.Core.Services
             IsShowingDomainPopover = false;
             IsShowingSettings = false;
             IsShowingAddRevision = true;
+        }
+
+        // Academic Pulse Calendar State & Linkage
+
+        public CalendarViewSnapshot CurrentCalendarSnapshot(TimeZoneInfo? localTz = null)
+        {
+            return AcademicCalendarEngine.BuildSnapshot(
+                _calendarYear,
+                _calendarMonth,
+                _selectedCalendarDay,
+                _calendarScope,
+                Preferences.WatchedVenueKeys,
+                _unfilteredConferences,
+                _unfilteredNotifications,
+                _unfilteredSpecialIssues,
+                OverviewItems,
+                ResearchWorks,
+                _now,
+                localTz);
+        }
+
+        public TrackedDisplayItem? ResolveDisplayItemById(string? id)
+        {
+            if (string.IsNullOrWhiteSpace(id)) return null;
+            return _unfilteredActiveWorks
+                .Concat(_unfilteredArchivedWorks)
+                .Concat(_unfilteredConferences)
+                .Concat(_unfilteredNotifications)
+                .Concat(_unfilteredSpecialIssues)
+                .Concat(_unfilteredJournals)
+                .FirstOrDefault(x => x.Id == id);
+        }
+
+        public void OpenCalendarView(
+            CalendarScopeFilter? scope = null,
+            DateTimeOffset? focusDate = null,
+            TrackedDisplayItem? pinLinkedItem = null)
+        {
+            if (scope != null)
+            {
+                _calendarScope = scope.Value;
+            }
+            _isExpanded = true;
+            _isShowingDomainPopover = false;
+            _isShowingSettings = false;
+            _isShowingAddRevision = false;
+            _isShowingCalendarView = true;
+
+            if (focusDate != null)
+            {
+                var key = CalendarDayKey.FromDate(focusDate.Value);
+                _calendarYear = key.Year;
+                _calendarMonth = key.Month;
+                _selectedCalendarDay = key;
+            }
+            else
+            {
+                AutoFocusNearestCalendarEntryIfMonthEmpty();
+            }
+
+            if (pinLinkedItem != null)
+            {
+                _pinnedItem = pinLinkedItem;
+                NotifyChanged(nameof(PinnedItem));
+                NotifyChanged(nameof(InspectedItem));
+            }
+            NotifyChanged(nameof(IsShowingCalendarView));
+        }
+
+        public void CloseCalendarView()
+        {
+            IsShowingCalendarView = false;
+        }
+
+        public void ToggleCalendarView()
+        {
+            if (_isShowingCalendarView) CloseCalendarView();
+            else OpenCalendarView();
+        }
+
+        public void SetCalendarScope(CalendarScopeFilter scope)
+        {
+            _calendarScope = scope;
+            AutoFocusNearestCalendarEntryIfMonthEmpty();
+            NotifyChanged(nameof(CalendarScope));
+        }
+
+        public void StepCalendarMonth(int delta)
+        {
+            var nextYm = AcademicCalendarEngine.StepMonth(_calendarYear, _calendarMonth, delta);
+            _calendarYear = nextYm.Year;
+            _calendarMonth = nextYm.Month;
+
+            var today = CalendarDayKey.FromDate(_now);
+            if (today.Year == nextYm.Year && today.Month == nextYm.Month)
+            {
+                _selectedCalendarDay = today;
+            }
+            else
+            {
+                var snap = CurrentCalendarSnapshot();
+                _selectedCalendarDay = snap.MonthEntries.Count > 0
+                    ? snap.MonthEntries[0].DayKey
+                    : new CalendarDayKey(nextYm.Year, nextYm.Month, 1);
+            }
+            NotifyChanged(nameof(CalendarYear));
+            NotifyChanged(nameof(CalendarMonth));
+            NotifyChanged(nameof(SelectedCalendarDay));
+        }
+
+        public void JumpCalendarToToday()
+        {
+            var today = CalendarDayKey.FromDate(_now);
+            _calendarYear = today.Year;
+            _calendarMonth = today.Month;
+            _selectedCalendarDay = today;
+            NotifyChanged(nameof(CalendarYear));
+            NotifyChanged(nameof(CalendarMonth));
+            NotifyChanged(nameof(SelectedCalendarDay));
+        }
+
+        public void JumpCalendarToNearestEntry()
+        {
+            var snap = CurrentCalendarSnapshot();
+            var target = AcademicCalendarEngine.NearestFocusEntry(snap.AllEntries, _now);
+            if (target == null)
+            {
+                JumpCalendarToToday();
+                return;
+            }
+            SelectCalendarEntry(target);
+        }
+
+        public void SelectCalendarDay(CalendarDayKey dayKey, bool autoPinFirstEntry = true)
+        {
+            _calendarYear = dayKey.Year;
+            _calendarMonth = dayKey.Month;
+            _selectedCalendarDay = dayKey;
+            if (autoPinFirstEntry)
+            {
+                var snap = CurrentCalendarSnapshot();
+                if (snap.SelectedDayEntries.Count > 0 &&
+                    ResolveDisplayItemById(snap.SelectedDayEntries[0].LinkedDisplayItemId) is { } resolved)
+                {
+                    _pinnedItem = resolved;
+                    NotifyChanged(nameof(PinnedItem));
+                    NotifyChanged(nameof(InspectedItem));
+                }
+            }
+            NotifyChanged(nameof(CalendarYear));
+            NotifyChanged(nameof(CalendarMonth));
+            NotifyChanged(nameof(SelectedCalendarDay));
+        }
+
+        public void SelectCalendarEntry(CalendarEventEntry entry)
+        {
+            _calendarYear = entry.DayKey.Year;
+            _calendarMonth = entry.DayKey.Month;
+            _selectedCalendarDay = entry.DayKey;
+            if (ResolveDisplayItemById(entry.LinkedDisplayItemId) is { } resolved)
+            {
+                _pinnedItem = resolved;
+                NotifyChanged(nameof(PinnedItem));
+                NotifyChanged(nameof(InspectedItem));
+            }
+            NotifyChanged(nameof(CalendarYear));
+            NotifyChanged(nameof(CalendarMonth));
+            NotifyChanged(nameof(SelectedCalendarDay));
+        }
+
+        private void AutoFocusNearestCalendarEntryIfMonthEmpty()
+        {
+            var snap = CurrentCalendarSnapshot();
+            if (snap.MonthEntries.Count > 0) return;
+            var target = AcademicCalendarEngine.NearestFocusEntry(snap.AllEntries, _now);
+            if (target == null) return;
+            _calendarYear = target.DayKey.Year;
+            _calendarMonth = target.DayKey.Month;
+            _selectedCalendarDay = target.DayKey;
         }
 
         public void MarkAllDiffNoticesRead()
@@ -941,6 +1160,12 @@ namespace PaperPulse.Core.Services
                     }
                 }
             }
+        }
+
+        public void DismissToast()
+        {
+            _toastMessage = null;
+            NotifyChanged(nameof(ToastMessage));
         }
 
         public async void ShowToast(string text)

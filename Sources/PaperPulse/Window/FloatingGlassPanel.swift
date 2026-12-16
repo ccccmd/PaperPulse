@@ -222,7 +222,7 @@ public final class PanelInteractionState: ObservableObject {
         draftVenueAbbr = store.prefilledRevisionVenue
         draftDomain = store.prefilledRevisionDomain
         draftRank = store.prefilledRevisionRank
-        draftEventDate = Date()
+        draftEventDate = store.prefilledEventDate ?? Date()
         draftManuscriptID = ""
         draftReviewScores = ""
         draftNotes = ""
@@ -1003,6 +1003,9 @@ public final class FloatingGlassPanel: NSPanel {
                     return
                 } else if store.pinnedItem != nil {
                     store.pinnedItem = nil
+                    return
+                } else if store.isShowingCalendarView {
+                    store.closeCalendarView()
                     return
                 } else {
                     interactionState?.hideCompletelyToMenuBar()

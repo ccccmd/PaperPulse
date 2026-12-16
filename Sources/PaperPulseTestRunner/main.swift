@@ -371,6 +371,106 @@ struct PaperPulseTestRunner {
         check(seeds.count == 38 && (midFrame?.opacity ?? 0) > 0.7 && expiredFrame == nil,
               "Celebration foil confetti generates 38 deterministic 3D particles and self-terminates cleanly after \(MotionEffectsMath.celebrationDuration)s")
 
+        // 14. Academic Pulse Calendar Engine (AoE -> UTC+8 Day Bucketing, Watched 4-Stage Dedup, Personal Submission History & Scope Filtering)
+        let tzShanghai = TimeZone(secondsFromGMT: 8 * 3600)!
+        let aoeDeadline = DeadlineTimeEngine.parseDeadlineDate("2026-08-01 23:59:59", timezone: "AoE")!
+        let localDay = CalendarDayKey(date: aoeDeadline, timeZone: tzShanghai)
+        check(localDay == CalendarDayKey(year: 2026, month: 8, day: 2),
+              "AoE deadline 2026-08-01 23:59:59 buckets accurately into UTC+8 local calendar day 2026-08-02")
+
+        let prevDec = AcademicCalendarEngine.stepMonth(year: 2026, month: 1, delta: -1)
+        let nextJan = AcademicCalendarEngine.stepMonth(year: 2026, month: 12, delta: 1)
+        check(prevDec.year == 2025 && prevDec.month == 12 && nextJan.year == 2027 && nextJan.month == 1,
+              "AcademicCalendarEngine.stepMonth rolls cleanly across Dec <-> Jan year boundaries")
+
+        let calNow = DeadlineTimeEngine.parseDeadlineDate("2026-08-10 12:00:00", timezone: "UTC+8")!
+        let dAbs = DeadlineTimeEngine.parseDeadlineDate("2026-08-04 23:59:59", timezone: "UTC+8")!
+        let dPap = DeadlineTimeEngine.parseDeadlineDate("2026-08-11 23:59:59", timezone: "UTC+8")!
+        let dReb = DeadlineTimeEngine.parseDeadlineDate("2026-08-20 23:59:59", timezone: "UTC+8")!
+        let dDec = DeadlineTimeEngine.parseDeadlineDate("2026-08-28 23:59:59", timezone: "UTC+8")!
+        let watchedConf = TrackedDisplayItem(
+            id: "conf-sub-DS-osdi26",
+            watchKey: "conf:DS:OSDI",
+            category: .conferenceSubmission,
+            abbr: "OSDI",
+            fullName: "USENIX Symposium on Operating Systems Design and Implementation",
+            yearLabel: "2026",
+            domain: .DS,
+            rank: .A,
+            coreRank: "A*",
+            thcplRank: "A",
+            milestoneKind: .paperDeadline,
+            roundComment: nil,
+            targetDate: dPap,
+            rawTimezone: "UTC+8",
+            place: "Seattle",
+            dateRangeText: nil,
+            link: "https://www.usenix.org/",
+            cfpLink: nil,
+            publisher: nil,
+            journalFirstNote: nil,
+            cycleNote: nil,
+            isExtended: false,
+            stages: [
+                LifecycleStagePoint(kind: .abstractDeadline, label: "摘要", date: dAbs, isCompleted: true, isCurrent: false),
+                LifecycleStagePoint(kind: .paperDeadline, label: "全文", date: dPap, isCompleted: false, isCurrent: true),
+                LifecycleStagePoint(kind: .rebuttalDeadline, label: "Rebuttal", date: dReb, isCompleted: false, isCurrent: false),
+                LifecycleStagePoint(kind: .decisionNotification, label: "放榜", date: dDec, isCompleted: false, isCurrent: false)
+            ],
+            acceptanceHistory: [],
+            openSpecialIssues: [],
+            revisionTask: nil
+        )
+        let calWork = ResearchWorkProject(
+            title: "CXL-KVCache",
+            currentVenueAbbr: "TPAMI",
+            domain: .AI,
+            currentRank: .A,
+            nextDeadline: DeadlineTimeEngine.parseDeadlineDate("2026-08-25 23:59:59", timezone: "UTC+8"),
+            createdAt: dAbs,
+            events: [
+                SubmissionJourneyEvent(kind: .submitted, timestamp: dAbs, venueAbbr: "NeurIPS", rank: .A, note: "初投"),
+                SubmissionJourneyEvent(kind: .accepted, timestamp: DeadlineTimeEngine.parseDeadlineDate("2026-08-18 10:00:00", timezone: "UTC+8")!, venueAbbr: "TPAMI", rank: .A, note: "录用")
+            ]
+        )
+
+        let snapAll = AcademicCalendarEngine.buildSnapshot(
+            year: 2026,
+            month: 8,
+            selectedDay: CalendarDayKey(year: 2026, month: 8, day: 18),
+            scope: .all,
+            watchedVenueKeys: ["conf:DS:OSDI"],
+            conferences: [watchedConf],
+            notifications: [watchedConf], // duplicate must deduplicate cleanly
+            specialIssues: [],
+            fallbackOverviewItems: [],
+            researchWorks: [calWork],
+            now: calNow,
+            timeZone: tzShanghai
+        )
+        check(snapAll.cells.count == 42 && snapAll.watchedMonthCount == 4 && snapAll.personalMonthCount == 3,
+              "CalendarViewSnapshot builds 42-cell month grid with 4 deduplicated watched conference stages + 3 personal submission nodes")
+
+        let aug18Cell = snapAll.cells.first(where: { $0.dayKey == CalendarDayKey(year: 2026, month: 8, day: 18) })
+        check(aug18Cell?.hasAcceptedCelebration == true && snapAll.selectedDayEntries.count == 1,
+              "Accepted paper milestone lights up golden celebration aura on 2026-08-18 calendar cell")
+
+        let snapWatchedOnly = AcademicCalendarEngine.buildSnapshot(
+            year: 2026, month: 8, selectedDay: CalendarDayKey(year: 2026, month: 8, day: 11),
+            scope: .watchedVenues, watchedVenueKeys: ["conf:DS:OSDI"],
+            conferences: [watchedConf], notifications: [], specialIssues: [], fallbackOverviewItems: [],
+            researchWorks: [calWork], now: calNow, timeZone: tzShanghai
+        )
+        let snapPersonalOnly = AcademicCalendarEngine.buildSnapshot(
+            year: 2026, month: 8, selectedDay: CalendarDayKey(year: 2026, month: 8, day: 18),
+            scope: .personalSubmissions, watchedVenueKeys: ["conf:DS:OSDI"],
+            conferences: [watchedConf], notifications: [], specialIssues: [], fallbackOverviewItems: [],
+            researchWorks: [calWork], now: calNow, timeZone: tzShanghai
+        )
+        check(snapWatchedOnly.watchedMonthCount == 4 && snapWatchedOnly.personalMonthCount == 0 &&
+              snapPersonalOnly.watchedMonthCount == 0 && snapPersonalOnly.personalMonthCount == 3,
+              "Calendar scope filter cleanly isolates Watched Conferences (4) vs Personal Submissions (3)")
+
         print("=== Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 {
             exit(1)

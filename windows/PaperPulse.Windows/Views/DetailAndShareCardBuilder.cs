@@ -45,7 +45,7 @@ namespace PaperPulse.Windows.Views
             rootStack.Children.Add(BuildCardHeader(item, store, isStaticShareRender, onRequestRebuild));
 
             // 2. Hero Countdown (with Stage-2 focus unblur & rolling odometer)
-            var hero = BuildHeroCountdown(item, store, runAnim);
+            var hero = BuildHeroCountdown(item, store, isStaticShareRender, onRequestRebuild, runAnim);
             hero.Margin = new Thickness(0, 11, 0, 0);
             rootStack.Children.Add(hero);
 
@@ -60,7 +60,7 @@ namespace PaperPulse.Windows.Views
             // 4. 4-Stage Conference Lifecycle Track
             if (item.Stages.Count > 0)
             {
-                var track = BuildLifecycleTrack(item);
+                var track = BuildLifecycleTrack(item, store, isStaticShareRender, onRequestRebuild);
                 track.Margin = new Thickness(0, 10, 0, 0);
                 rootStack.Children.Add(track);
             }
@@ -74,7 +74,7 @@ namespace PaperPulse.Windows.Views
             }
             else if (item.WorkProject != null)
             {
-                var journey = BuildWorkJourneyTimeline(item.WorkProject, store, isStaticShareRender, onRequestRebuild);
+                var journey = BuildWorkJourneyTimeline(item, item.WorkProject, store, isStaticShareRender, onRequestRebuild);
                 journey.Margin = new Thickness(0, 10, 0, 0);
                 rootStack.Children.Add(journey);
             }
@@ -299,7 +299,12 @@ namespace PaperPulse.Windows.Views
             return grid;
         }
 
-        private static FrameworkElement BuildHeroCountdown(TrackedDisplayItem item, PaperPulseStore store, bool animateReveal = false)
+        private static FrameworkElement BuildHeroCountdown(
+            TrackedDisplayItem item,
+            PaperPulseStore store,
+            bool isStaticShareRender,
+            Action onRequestRebuild,
+            bool animateReveal = false)
         {
             var stack = new StackPanel { Orientation = Orientation.Vertical };
 
@@ -379,27 +384,51 @@ namespace PaperPulse.Windows.Views
 
                 if (item.WorkProject != null)
                 {
-                    stack.Children.Add(new TextBlock
+                    var ddlRow = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 2, 0, 0) };
+                    if (!isStaticShareRender)
+                    {
+                        var calBtn = CreateMiniCalendarJumpPill("📅 月历", "在学术脉搏日历中定位此截止日期", () =>
+                        {
+                            store.OpenCalendarView(CalendarScopeFilter.PersonalSubmissions, target, item);
+                            onRequestRebuild();
+                        });
+                        DockPanel.SetDock(calBtn, Dock.Right);
+                        ddlRow.Children.Add(calBtn);
+                    }
+                    ddlRow.Children.Add(new TextBlock
                     {
                         Text = $"截止 {DeadlineTimeEngine.FormatLocalDeadline(target)} · 历时 {item.WorkProject.ElapsedDays(store.Now)} 天",
                         FontFamily = GlassTheme.UiFont,
-                        FontSize = 10.8,
+                        FontSize = 10.6,
                         Foreground = GlassTheme.TextSecondaryBrush,
-                        Margin = new Thickness(0, 2, 0, 0)
+                        VerticalAlignment = VerticalAlignment.Center
                     });
+                    stack.Children.Add(ddlRow);
                 }
                 else
                 {
                     var tzLabel = DeadlineTimeEngine.LocalTimeZoneLabel(target);
-                    stack.Children.Add(new TextBlock
+                    var tzRow = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 2, 0, 0) };
+                    if (!isStaticShareRender)
+                    {
+                        var calBtn = CreateMiniCalendarJumpPill("📅 月历", "在学术脉搏日历中定位此截稿/放榜日期", () =>
+                        {
+                            store.OpenCalendarView(CalendarScopeFilter.All, target, item);
+                            onRequestRebuild();
+                        });
+                        DockPanel.SetDock(calBtn, Dock.Right);
+                        tzRow.Children.Add(calBtn);
+                    }
+                    tzRow.Children.Add(new TextBlock
                     {
                         Text = $"{tzLabel} {DeadlineTimeEngine.FormatLocalDeadline(target)} · 原始 {item.RawTimezone ?? "AoE"}",
                         FontFamily = GlassTheme.UiFont,
-                        FontSize = 10.8,
+                        FontSize = 10.5,
                         Foreground = GlassTheme.TextSecondaryBrush,
                         TextTrimming = TextTrimming.CharacterEllipsis,
-                        Margin = new Thickness(0, 2, 0, 0)
+                        VerticalAlignment = VerticalAlignment.Center
                     });
+                    stack.Children.Add(tzRow);
 
                     if (!string.IsNullOrWhiteSpace(item.RoundComment) &&
                         (item.Category == TrackedCategory.ConferenceSubmission || item.Category == TrackedCategory.NotificationAndRebuttal))
@@ -559,7 +588,39 @@ namespace PaperPulse.Windows.Views
             };
         }
 
-        private static FrameworkElement BuildLifecycleTrack(TrackedDisplayItem item)
+        private static Border CreateMiniCalendarJumpPill(string label, string tooltip, Action onClick)
+        {
+            var b = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Background = GlassTheme.AlphaBrush(GlassTheme.EmeraldColor, 0.14),
+                Padding = new Thickness(5.5, 1.5, 5.5, 1.8),
+                Margin = new Thickness(4, 0, 0, 0),
+                Cursor = Cursors.Hand,
+                Tag = "Interactive",
+                ToolTip = tooltip,
+                Child = new TextBlock
+                {
+                    Text = label,
+                    FontFamily = GlassTheme.UiFont,
+                    FontSize = 9.2,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = GlassTheme.EmeraldBrush
+                }
+            };
+            b.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                onClick();
+            };
+            return b;
+        }
+
+        private static FrameworkElement BuildLifecycleTrack(
+            TrackedDisplayItem item,
+            PaperPulseStore store,
+            bool isStaticShareRender,
+            Action onRequestRebuild)
         {
             var grid = new Grid();
             for (var i = 0; i < item.Stages.Count; i++)
@@ -570,10 +631,15 @@ namespace PaperPulse.Windows.Views
             for (var idx = 0; idx < item.Stages.Count; idx++)
             {
                 var st = item.Stages[idx];
+                var clickable = !isStaticShareRender && st.Date.HasValue;
                 var colStack = new StackPanel
                 {
                     Orientation = Orientation.Vertical,
-                    HorizontalAlignment = HorizontalAlignment.Center
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Background = Brushes.Transparent,
+                    Cursor = clickable ? Cursors.Hand : Cursors.Arrow,
+                    Tag = clickable ? "Interactive" : null,
+                    ToolTip = clickable ? $"点击在学术脉搏日历中定位「{st.Label}」日期" : null
                 };
 
                 var topRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
@@ -610,6 +676,17 @@ namespace PaperPulse.Windows.Views
                         HorizontalAlignment = HorizontalAlignment.Center,
                         Margin = new Thickness(0, 2, 0, 0)
                     });
+
+                    if (clickable)
+                    {
+                        var capturedDate = st.Date.Value;
+                        colStack.MouseLeftButtonUp += (_, e) =>
+                        {
+                            e.Handled = true;
+                            store.OpenCalendarView(CalendarScopeFilter.All, capturedDate, item);
+                            onRequestRebuild();
+                        };
+                    }
                 }
 
                 Grid.SetColumn(colStack, idx);
@@ -1110,6 +1187,7 @@ namespace PaperPulse.Windows.Views
         }
 
         private static FrameworkElement BuildWorkJourneyTimeline(
+            TrackedDisplayItem item,
             ResearchWorkProject work,
             PaperPulseStore store,
             bool isStaticShareRender,
@@ -1136,6 +1214,37 @@ namespace PaperPulse.Windows.Views
             };
             DockPanel.SetDock(stepBadge, Dock.Right);
             hdr.Children.Add(stepBadge);
+
+            if (!isStaticShareRender)
+            {
+                var calJump = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Background = GlassTheme.AlphaBrush(GlassTheme.RankCCyanColor, 0.15),
+                    Padding = new Thickness(6, 1.5, 6, 1.5),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    Cursor = Cursors.Hand,
+                    Tag = "Interactive",
+                    ToolTip = "在学术脉搏日历中查看本工作的全部投稿轨迹节点",
+                    Child = new TextBlock
+                    {
+                        Text = "📅 投稿日历",
+                        FontFamily = GlassTheme.UiFont,
+                        FontSize = 9.2,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = GlassTheme.RankCCyanBrush
+                    }
+                };
+                calJump.MouseLeftButtonUp += (_, e) =>
+                {
+                    e.Handled = true;
+                    var focus = work.NextDeadline ?? work.LatestEvent?.Timestamp ?? store.Now;
+                    store.OpenCalendarView(CalendarScopeFilter.PersonalSubmissions, focus, item);
+                    onRequestRebuild();
+                };
+                DockPanel.SetDock(calJump, Dock.Right);
+                hdr.Children.Add(calJump);
+            }
             hdr.Children.Add(new TextBlock
             {
                 Text = $"投稿全历程档案 ({work.VenueTrailSummary})",
@@ -1237,8 +1346,21 @@ namespace PaperPulse.Windows.Views
                     FontFamily = GlassTheme.MonoFont,
                     FontSize = 9.2,
                     Foreground = GlassTheme.TextMutedBrush,
-                    VerticalAlignment = VerticalAlignment.Center
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Cursor = isStaticShareRender ? Cursors.Arrow : Cursors.Hand,
+                    Tag = isStaticShareRender ? null : "Interactive",
+                    ToolTip = isStaticShareRender ? null : "点击在日历中定位此投稿节点日期"
                 };
+                if (!isStaticShareRender)
+                {
+                    var capturedTs = ev.Timestamp;
+                    dateTxt.MouseLeftButtonUp += (_, e) =>
+                    {
+                        e.Handled = true;
+                        store.OpenCalendarView(CalendarScopeFilter.PersonalSubmissions, capturedTs, item);
+                        onRequestRebuild();
+                    };
+                }
                 DockPanel.SetDock(dateTxt, Dock.Right);
                 topLine.Children.Add(dateTxt);
 

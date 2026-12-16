@@ -59,11 +59,12 @@ public struct CollapsedRailView: View {
                             railIconButton(
                                 key: section.rawValue,
                                 symbol: section.symbolName,
-                                isActive: store.activeSection == section,
+                                isActive: !store.isShowingCalendarView && store.activeSection == section,
                                 hasDot: badge > 0,
                                 dotColor: urgent ? GlassTheme.urgentCoral : GlassTheme.emerald
                             ) {
                                 HapticEngine.subtleTick()
+                                store.isShowingCalendarView = false
                                 store.activeSection = section
                                 store.expandedSections.insert(section)
                                 withAnimation(GlassTheme.quintOutAnimation) {
@@ -71,6 +72,21 @@ public struct CollapsedRailView: View {
                                 }
                                 interactionState.ensureExpandedIslandWithinScreenBounds()
                             }
+                        }
+
+                        // Academic Pulse Calendar Quick Trigger (Watched Venues + Personal Submissions)
+                        railIconButton(
+                            key: "calendar",
+                            symbol: "calendar",
+                            isActive: store.isShowingCalendarView,
+                            hasDot: !store.researchWorks.isEmpty || !store.preferences.watchedVenueKeys.isEmpty,
+                            dotColor: GlassTheme.rankCCyan
+                        ) {
+                            HapticEngine.subtleTick()
+                            withAnimation(GlassTheme.quintOutAnimation) {
+                                store.openCalendarView()
+                            }
+                            interactionState.ensureExpandedIslandWithinScreenBounds()
                         }
 
                         Spacer(minLength: 10)
@@ -344,6 +360,8 @@ public struct CollapsedRailView: View {
             return ("核心期刊 & 特刊征稿", store.specialIssueItems.count, false, 270)
         case SidebarSection.revisions.rawValue:
             return ("我的在投 & 返修节点", store.personalRevisionItems.count, false, 314)
+        case "calendar":
+            return ("学术脉搏日历（关注会议 & 投稿记录）", store.allWatchedAndPersonalTargets.count, false, 358)
         case "tuck":
             return ("吸附并缩回屏幕侧边", 0, false, 418)
         case "hide":

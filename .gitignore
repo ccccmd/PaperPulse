@@ -9,6 +9,7 @@ DerivedData/
 
 # Packaged app output (published via GitHub Releases / built locally via scripts/build_app.sh)
 dist/
+xiaohongshu_post/
 
 # .NET / Windows WPF build artifacts
 **/bin/

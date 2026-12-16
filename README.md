@@ -11,7 +11,7 @@
 [![CCF Coverage](https://img.shields.io/badge/CCF_A%2FB%2FC-All_10_CS_Domains-3FB950)](Sources/PaperPulseCore/Resources)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-面向计算机科学全领域研究者打造的原生态 **macOS & Windows 双平台**桌面悬浮毛玻璃插件（零 Electron / WebView 内存开销；macOS 原生 `AppKit + SwiftUI`，Windows 原生 `WPF + Win32` 免安装单文件 `.exe`）。均衡覆盖 **CCF 官方目录全部 10 大学科方向（A / B / C 类）**，实时感知会议全周期脉搏（摘要截稿、全文截稿、多轮次 Cycle、Rebuttal、**录用放榜通知**）、**149 本核心期刊**与公开 **Special Issue / PACM 期刊通道 / Journal-First** 征稿动态，以及个人科研工作的**跨刊投稿全历程档案与截稿冲刺舱**。
+面向计算机科学全领域研究者打造的原生态 **macOS & Windows 双平台**桌面悬浮毛玻璃插件（零 Electron / WebView 内存开销；macOS 原生 `AppKit + SwiftUI`，Windows 原生 `WPF + Win32` 免安装单文件 `.exe`）。均衡覆盖 **CCF 官方目录全部 10 大学科方向（A / B / C 类）**，实时感知会议全周期脉搏（摘要截稿、全文截稿、多轮次 Cycle、Rebuttal、**录用放榜通知**）、**149 本核心期刊**与公开 **Special Issue / PACM 期刊通道 / Journal-First** 征稿动态，以及个人科研工作的**跨刊投稿全历程档案、双轨学术脉搏月历与截稿冲刺舱**。
 
 [下载 macOS / Windows 预编译版](https://github.com/ccccmd/PaperPulse/releases) · [一行命令源码构建](#安装与构建) · [快捷键与一句话指令](#快捷键与一句话指令速查) · [双平台架构](#项目结构)
 
@@ -26,6 +26,8 @@
 | 双岛独立毛玻璃 + 历年录用率趋势 + Plan B 转投接力 | `⌘F` / `Ctrl+F` 命令台 + 秒级截稿冲刺舱 + 时间光纤轴 |
 | :---: | :---: |
 | ![双岛联动详情卡](docs/screenshots/relay-detail-card.jpg) | ![冲刺舱与命令台](docs/screenshots/sprint-and-command.jpg) |
+| **学术脉搏月历（关注会议四阶段 + 个人投稿记录双轨日历）** | **个人科研工作跨刊投稿全历程档案（NeurIPS ➔ TPAMI）** |
+| ![学术脉搏月历](docs/screenshots/academic-calendar.jpg) | ![个人投稿全历程档案](docs/screenshots/paper-journey-timeline.jpg) |
 | **收起态微缩环形倒计时表盘 + 悬浮快览气泡** | **一键复制至剪贴板的 2x Retina 毛玻璃分享卡** |
 | ![收起态微缩环形表盘](docs/screenshots/collapsed-rail.jpg) | ![一键生成高清分享卡](docs/screenshots/share-card.jpg) |
 
@@ -46,6 +48,7 @@
 - **全学科特刊/期刊通道与变更 Diff 提醒**：内置 10 大学科活跃 Special Issue、PACM 周期截稿（`PACMMOD`、`PACMPL`、`IMWUT`、`PACMHCI`、`TACL` 等）与 Journal-First 征稿，后台增量同步 `ccfddl` 实时源与公开特刊动态，检测到已关注刊物或启用学科旗舰会议延期/放榜更新自动推送系统提醒。
 
 ### 3. 科研投稿全生命周期战略工具箱
+- **学术脉搏月历（关注会议全周期 & 个人投稿记录双轨日历）**：顶栏与收起态窄胶囊均配备一键切换的 `6 × 7` 毛玻璃交互月历，支持 **「全部脉搏」**、**「★ 关注会议」** 与 **「✍️ 我的投稿」** 三视图自由过滤与本地时区精准落日——采用色盲友好的**形状 + 色彩双通道编码**：已关注会议与特刊的 `摘要截稿 / 全文截稿 / Rebuttal / 录用放榜` 四阶段以发光圆点标记，个人科研工作的全部历史投稿里程碑与未来待办截止日以微胶囊标记，**「🎉 论文正式录用」纪念日**更在日历格内点亮鎏金翡翠双环光晕；点击任意日期或月度脉搏流即刻在侧边联动浮出 `318px` 详情卡，选中任意过去或未来日期均可一键 **「⊕ 在此日记投稿」** 自动预填该日期，详情卡内的四阶段进度条与投稿时间轴节点亦可一键反向定位回月历。
 - **个人科研工作投稿全历程档案（Research Work Submission Journey）**：以单篇论文/科研工作为核心实体，完整记录 `立项撰写 → 摘要占坑 → 初稿投递 → Rebuttal → 未中复盘与跨刊转投（如 NeurIPS ➔ TPAMI） → 大修/小修返修 → 🎉 正式录用 → Camera Ready` 的全生命周期时间轴、稿件编号、审稿得分与意见备忘，支持归档完结与一键恢复在研；浏览任意会议或期刊卡时也可一键「投递 / 将已有工作转投至此」并自动关联真实截稿倒计时。
 - **Plan B 放榜无缝转投接力链**：以任意会议的 `Decision 放榜日` 为锚点，自动推算放榜后 `8~110 天` 黄金改稿窗内可无缝接力的同领域会议、活跃特刊及常年滚动顶刊（自动去重），点击接力胶囊直接跳转下一站详情。
 - **截稿冲刺舱（Crunch HUD）+ 本地论文 PDF 页数实时监测**：将目标设为「冲刺」后置顶秒级 `dd HH:MM:SS` 倒计时与 5 项投稿前防踩坑 Checklist（摘要占坑、双盲匿名自检、开源复现链接、字体嵌入等），并支持**绑定本地 LaTeX 编译输出的 `.pdf` 文件**，实时自动核对页数并在超页时高亮预警。
@@ -92,7 +95,8 @@ Start-Process ./dist/win-x64/PaperPulse.exe
 | :--- | :--- | :--- |
 | **`⌘⇧D`**（全局） | **`Ctrl + Shift + D`**（全局） | 随时从任何应用中**显示 / 隐藏** `PaperPulse` 悬浮毛玻璃面板 |
 | **`⌘F`**（面板内） | **`Ctrl + F`**（面板内） | 展开并聚焦顶部搜索与一句话命令输入框 |
-| **`Esc`** | **`Esc`** | 依次关闭弹窗 / 学科抽屉 / 清空搜索词 / 取消固定详情卡 / 隐藏至状态栏或托盘 |
+| **`Esc`** | **`Esc`** | 依次关闭弹窗 / 学科抽屉 / 清空搜索词 / 取消固定详情卡 / 退出月历回列表 / 隐藏至状态栏或托盘 |
+| **顶栏 `📅` 月历按钮** | **顶栏 `📅` 月历按钮** | 一键切换**学术脉搏月历**（同屏或分轨查看关注会议四阶段与个人投稿记录） |
 | **按住面板任意空白处拖动** | **按住面板任意空白处拖动** | 自由移动位置；跨中线自动镜像翻转；靠近屏幕左右边缘 `46px` 自动磁吸贴边 |
 | **`⌥ Option` + 点击学科** | **`Alt` + 点击学科** | 在 10 大学科筛选矩阵中一键**单独仅看**该学科（右键菜单同样支持） |
 | **顶栏 `⇤` / `⇥` 贴边按钮** | **顶栏 `⇤` / `⇥` 贴边按钮** | 一键贴边吸附或缩回为屏幕边缘细玻璃感应条（鼠标移至屏幕边缘即自动滑出） |
@@ -128,12 +132,12 @@ PaperPulse/
 │   │   ├── Models/ & Services/         # 时区引擎、防碰撞录用率映射、转投接力、PDFKit 监测与 EventKit/ICS 服务
 │   │   └── Resources/                  # 双端共享离线种子库 (391 会议 + 323 录用率 + 149 期刊 + 全学科特刊)
 │   ├── PaperPulse/                     # 透明穿透 NSPanel、磁吸贴边、毛玻璃双岛视图与顶部状态栏控制器
-│   └── PaperPulseTestRunner/           # macOS 29 项核心测试套件
+│   └── PaperPulseTestRunner/           # macOS 37 项核心与日历/动效物理测试套件
 ├── windows/                            # Windows 10/11 原生实现 (.NET 8 + WPF + Win32)
 │   ├── PaperPulse.sln                  # Visual Studio / dotnet 解决方案
 │   ├── PaperPulse.Core/                # 跨平台核心业务引擎（直接内嵌同源 Resources/*.json 资源）
 │   ├── PaperPulse.Windows/             # WPF 透明分层悬浮双岛、Win32 热键/置底/DPI 互操作、系统托盘与 2x 分享卡渲染
-│   ├── PaperPulse.Tests/               # Windows 53 项核心断言自动化测试套件
+│   ├── PaperPulse.Tests/               # Windows 62 项核心断言自动化测试套件
 │   └── scripts/
 │       ├── build_windows.ps1           # Windows 一键编译、测试、窗口几何自检、快照渲染与单文件 .exe 打包脚本
 │       └── generate_icon.py            # Windows 多分辨率 AppIcon.ico 心电脉搏图标生成脚本
@@ -144,13 +148,13 @@ PaperPulse/
 ### 运行双平台自动化测试
 
 ```bash
-# macOS 端：32 项核心与动效物理测试 + 12 项窗口几何与菜单命中自检
+# macOS 端：37 项核心、学术日历与动效物理测试 + 12 项窗口几何与菜单命中自检
 swift run PaperPulseTestRunner
 ./dist/PaperPulse.app/Contents/MacOS/PaperPulse --verify-window-mechanics
 ```
 
 ```powershell
-# Windows 端：57 项核心与动效物理断言 + 8 项 WPF 窗口跨中线零跳变/磁吸贴边/缩回几何自检
+# Windows 端：62 项核心、学术日历与动效物理断言 + 8 项 WPF 窗口跨中线零跳变/磁吸贴边/缩回几何自检
 dotnet run --project windows/PaperPulse.Tests -c Release
 ./dist/win-x64/PaperPulse.exe --verify-window-mechanics
 ```

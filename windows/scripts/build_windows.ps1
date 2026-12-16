@@ -62,8 +62,8 @@ if ($SnapProc.ExitCode -ne 0) {
 }
 
 $RenderedPngs = Get-ChildItem -Path $SnapDir -Filter "*.png"
-if ($RenderedPngs.Count -lt 5) {
-    throw "Expected 5 rendered Windows PNG snapshots, found $($RenderedPngs.Count)"
+if ($RenderedPngs.Count -lt 6) {
+    throw "Expected 6 rendered Windows PNG snapshots, found $($RenderedPngs.Count)"
 }
 foreach ($Png in $RenderedPngs) {
     Write-Host "  Rendered snapshot: $($Png.Name) ($([Math]::Round($Png.Length / 1KB, 1)) KB)" -ForegroundColor Gray

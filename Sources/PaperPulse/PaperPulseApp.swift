@@ -324,7 +324,46 @@ final class PaperPulseAppDelegate: NSObject, NSApplicationDelegate {
         renderSnapshot(named: "v2_6_pulse_and_celebration.png", in: directory)
         interactionState.fixedMotionSnapshotPhase = nil
         interactionState.fixedCelebrationSnapshotElapsed = nil
+        interactionState.activeCelebrationStart = nil
+        interactionState.activeCelebrationSeeds = []
         interactionState.cursorCanvasPoint = nil
+        store.toastMessage = nil
+
+        // State 7: Academic Pulse Calendar (Watched Conferences 4-Stage + Personal Submission History & Deadlines + Dual-Island Detail)
+        let curYM = CalendarDayKey(date: now)
+        let sameMonthConfs = (store.conferenceItems + store.notificationItems).filter { item in
+            item.stages.contains { st in
+                guard let d = st.date else { return false }
+                let k = CalendarDayKey(date: d)
+                return k.year == curYM.year && k.month == curYM.month
+            }
+        }
+        for c in sameMonthConfs.prefix(3) {
+            store.preferences.watchedVenueKeys.insert(c.watchKey)
+        }
+        let demoWork2 = ResearchWorkProject(
+            title: "ZeroCopy-RPC: 面向 CXL 共享内存池的低延迟序列化协议",
+            currentVenueAbbr: "OSDI",
+            domain: .DS,
+            currentRank: .A,
+            nextDeadline: now.addingTimeInterval(6 * 86400 + 8 * 3600),
+            createdAt: now.addingTimeInterval(-18 * 86400),
+            events: [
+                SubmissionJourneyEvent(
+                    kind: .abstractRegistered,
+                    timestamp: now.addingTimeInterval(-10 * 86400),
+                    venueAbbr: "OSDI",
+                    rank: .A,
+                    manuscriptID: "#309",
+                    note: "完成 OSDI 摘要注册与作者冲突声明"
+                )
+            ]
+        )
+        store.researchWorks = [demoWork2, store.researchWorks[0]]
+        store.recomputeAll()
+        store.openCalendarView(scope: .all, focusDate: now, pinLinkedItem: store.personalRevisionItems.first)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        renderSnapshot(named: "v2_7_academic_calendar.png", in: directory)
     }
 
     private func renderSnapshot(named fileName: String, in directory: URL) {
