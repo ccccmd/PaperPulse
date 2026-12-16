@@ -136,11 +136,10 @@ namespace PaperPulse.Tests
                     Sub = "SC",
                     ConferenceKey = "SC/ccs",
                     Rank = new RawRankInfo { Ccf = "A" },
-                    Confs = new List<RawConfEdition>
+                    Confs = new List<RawConferenceEdition>
                     {
-                        new RawConfEdition
+                        new RawConferenceEdition
                         {
-                            Title = "CCS",
                             Year = 2026,
                             Id = "ccs26",
                             Link = "https://www.sigsac.org/ccs/CCS2026/",
@@ -171,11 +170,10 @@ namespace PaperPulse.Tests
                     Sub = "AI",
                     ConferenceKey = "AI/cvpr",
                     Rank = new RawRankInfo { Ccf = "A" },
-                    Confs = new List<RawConfEdition>
+                    Confs = new List<RawConferenceEdition>
                     {
-                        new RawConfEdition
+                        new RawConferenceEdition
                         {
-                            Title = "CVPR",
                             Year = 2026,
                             Id = "cvpr26",
                             Timezone = "PT",
@@ -224,12 +222,12 @@ namespace PaperPulse.Tests
                 new RawConferenceVenue
                 {
                     Title = "NeurIPS", Sub = "AI", Rank = new RawRankInfo { Ccf = "A" },
-                    Confs = new List<RawConfEdition> { new RawConfEdition { Year = 2025, Timeline = new List<RawTimelineNode>() } }
+                    Confs = new List<RawConferenceEdition> { new RawConferenceEdition { Year = 2025, Timeline = new List<RawTimelineNode>() } }
                 },
                 new RawConferenceVenue
                 {
                     Title = "ICSE", Sub = "SE", Rank = new RawRankInfo { Ccf = "A" },
-                    Confs = new List<RawConfEdition> { new RawConfEdition { Year = 2025, Timeline = new List<RawTimelineNode>() } }
+                    Confs = new List<RawConferenceEdition> { new RawConferenceEdition { Year = 2025, Timeline = new List<RawTimelineNode>() } }
                 }
             };
             var newConfs = new List<RawConferenceVenue>
@@ -237,12 +235,12 @@ namespace PaperPulse.Tests
                 new RawConferenceVenue
                 {
                     Title = "NeurIPS", Sub = "AI", Rank = new RawRankInfo { Ccf = "A" },
-                    Confs = new List<RawConfEdition> { new RawConfEdition { Year = 2026, Timeline = new List<RawTimelineNode>() } }
+                    Confs = new List<RawConferenceEdition> { new RawConferenceEdition { Year = 2026, Timeline = new List<RawTimelineNode>() } }
                 },
                 new RawConferenceVenue
                 {
                     Title = "ICSE", Sub = "SE", Rank = new RawRankInfo { Ccf = "A" },
-                    Confs = new List<RawConfEdition> { new RawConfEdition { Year = 2026, Timeline = new List<RawTimelineNode>() } }
+                    Confs = new List<RawConferenceEdition> { new RawConferenceEdition { Year = 2026, Timeline = new List<RawTimelineNode>() } }
                 }
             };
 

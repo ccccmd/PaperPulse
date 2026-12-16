@@ -11,6 +11,9 @@ $ZipPath = Join-Path $DistDir "PaperPulse-Windows-x64.zip"
 
 Write-Host "==> [1/5] Building PaperPulse.sln (Release)..." -ForegroundColor Cyan
 dotnet build (Join-Path $WindowsDir "PaperPulse.sln") -c Release
+if ($LASTEXITCODE -ne 0) {
+    throw "dotnet build failed with exit code $LASTEXITCODE"
+}
 
 Write-Host "==> [2/5] Running PaperPulse.Tests automated core test suite..." -ForegroundColor Cyan
 dotnet run --project (Join-Path $WindowsDir "PaperPulse.Tests\PaperPulse.Tests.csproj") -c Release --no-build

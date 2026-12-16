@@ -18,7 +18,7 @@ namespace PaperPulse.Windows
             // 1. Automated headless CLI window mechanics verification
             if (e.Args.Any(a => string.Equals(a, "--verify-window-mechanics", StringComparison.OrdinalIgnoreCase)))
             {
-                var code = MainWindow.RunAutomatedWindowMechanicsVerification();
+                var code = PaperPulse.Windows.MainWindow.RunAutomatedWindowMechanicsVerification();
                 Environment.Exit(code);
                 return;
             }
@@ -28,7 +28,7 @@ namespace PaperPulse.Windows
             if (snapArg != null)
             {
                 var outDir = snapArg.Substring("--render-snapshots=".Length).Trim('"');
-                var code = MainWindow.RenderHeadlessSnapshots(outDir);
+                var code = PaperPulse.Windows.MainWindow.RenderHeadlessSnapshots(outDir);
                 Environment.Exit(code);
                 return;
             }
