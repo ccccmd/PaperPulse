@@ -2,7 +2,7 @@
 
 # PaperPulse
 
-**悬浮在 macOS 桌面边缘的半透明毛玻璃 CCF 学术截稿、放榜与投稿脉搏罗盘**
+**悬浮在 macOS 桌面边缘的半透明毛玻璃 CCF 学术截稿、放榜与投稿脉搏**
 
 [![Platform](https://img.shields.io/badge/macOS-14.0%2B-111111?logo=apple&logoColor=white)](https://github.com/ccccmd/PaperPulse/releases)
 [![Swift](https://img.shields.io/badge/Swift-6.0%2B-F05138?logo=swift&logoColor=white)](Package.swift)
