@@ -1,0 +1,1219 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+import CCFGlassCore
+
+public struct ExpandedSidebarView: View {
+    @ObservedObject public var store: CCFDataStore
+    @ObservedObject public var interactionState: PanelInteractionState
+    @Namespace private var hoverNamespace
+    @FocusState private var isSearchFocused: Bool
+
+    public init(store: CCFDataStore, interactionState: PanelInteractionState) {
+        self.store = store
+        self.interactionState = interactionState
+    }
+
+    public var body: some View {
+        GlassIslandContainer(
+            cornerRadius: 20,
+            darkness: store.preferences.glassDarkness,
+            accentRimColor: store.activeSprint != nil ? GlassTheme.lockAmber : GlassTheme.emerald
+        ) {
+            ZStack {
+                VStack(alignment: .leading, spacing: 0) {
+                    // Top Center Drag Pill Indicator
+                    HStack {
+                        Spacer()
+                        Capsule(style: .continuous)
+                            .fill(Color.white.opacity(0.24))
+                            .frame(width: 36, height: 3.5)
+                        Spacer()
+                    }
+                    .padding(.top, 7)
+                    .help("按住面板任意空白处拖拽移动，拖至屏幕左右边缘自动磁吸")
+
+                    headerBar
+                    searchAndQuickCommandBar
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 9)
+
+                    quickFilterStrip
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 9)
+
+                    if store.isShowingDomainPopover {
+                        domainFilterMatrix
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 9)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+
+                    // V2 Active Sprint / 72h Crunch Cabin HUD
+                    if let sprint = store.activeSprint {
+                        activeSprintCabinHUD(sprint)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 9)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+
+                    Divider()
+                        .overlay(Color.white.opacity(0.09))
+
+                    // Main Accordion Scroll List
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(SidebarSection.allCases) { section in
+                                accordionSectionView(section)
+                            }
+                        }
+                        .padding(.vertical, 8)
+                    }
+
+                    Divider()
+                        .overlay(Color.white.opacity(0.09))
+
+                    bottomActionStrip
+                }
+
+                // Inline Glass Overlays (Add Revision / Settings)
+                if store.isShowingAddRevision {
+                    AddRevisionOverlayView(store: store, interactionState: interactionState)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                } else if store.isShowingSettings {
+                    SettingsOverlayView(store: store, interactionState: interactionState)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                }
+
+                // Floating Emerald Toast Feedback
+                if let toast = store.toastMessage {
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(GlassTheme.emerald)
+                            Text(toast)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(GlassTheme.textPrimary)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Color.black.opacity(0.82))
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(GlassTheme.emerald.opacity(0.45), lineWidth: 0.9)
+                                )
+                        )
+                        .padding(.bottom, 14)
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            .frame(width: 332, height: 656)
+            .overlay(alignment: interactionState.flipDetailToLeft ? .trailing : .leading) {
+                if interactionState.previewSnapSide != .none {
+                    Capsule()
+                        .fill(GlassTheme.emerald)
+                        .frame(width: 3.5, height: 220)
+                        .shadow(color: GlassTheme.emerald, radius: 8)
+                        .padding(.horizontal, 1.5)
+                }
+            }
+        }
+        .background(
+            Button("") {
+                interactionState.focusWindowForTextInput()
+                isSearchFocused = true
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .opacity(0)
+        )
+    }
+
+    // MARK: - Top Header Bar (with Presentation Privacy Shield, Edge Tuck, Pin, Collapse, Hide)
+
+    private var headerBar: some View {
+        let onRight = interactionState.flipDetailToLeft
+        let isDocked = store.preferences.edgeDockSide != .none
+        let privacyOn = store.isPrivacyMaskActive
+
+        return HStack(spacing: 5) {
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [GlassTheme.emerald, GlassTheme.emeraldDeep],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 28, height: 28)
+                    Image(systemName: "sparkles.rectangle.stack.fill")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Color(red: 0.04, green: 0.14, blue: 0.06))
+                }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("CCFGlass")
+                        .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(GlassTheme.textPrimary)
+                    Text(domainSubtitleText)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(GlassTheme.textMuted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 2)
+            }
+            .frame(height: 32)
+            .help("按住拖拽移动；拖到屏幕左右边缘自动吸附")
+
+            // Group-Meeting Privacy Shield Toggle
+            headerIconButton(
+                symbol: privacyOn ? "person.badge.shield.checkmark.fill" : "person.badge.shield.checkmark",
+                isActive: privacyOn,
+                helpText: privacyOn ? "组会防社死隐私保护已开启（隐藏个人在投标题）" : "开启组会投屏隐私保护（外接镜像投屏时也会自动开启）"
+            ) {
+                HapticEngine.subtleTick()
+                store.preferences.presentationPrivacyMode.toggle()
+                store.showToast(store.preferences.presentationPrivacyMode ? "🔒 已开启组会投屏隐私保护" : "已关闭组会隐私遮罩")
+            }
+
+            // Snap to Edge / Tuck into Edge Tab
+            headerIconButton(
+                symbol: onRight ? "arrow.right.to.line.compact" : "arrow.left.to.line.compact",
+                isActive: isDocked,
+                helpText: isDocked ? "缩回为屏幕侧边感应条（鼠标移至屏幕边缘即滑出）" : "吸附到最近的屏幕左/右侧边缘"
+            ) {
+                if isDocked {
+                    interactionState.tuckToDockedEdge()
+                } else {
+                    interactionState.snapToEdge(onRight ? .right : .left, animated: true)
+                }
+            }
+
+            // Toggle Desktop Pin vs Always-on-Top
+            headerIconButton(
+                symbol: store.preferences.windowPinMode == .desktopPinned ? "pin.fill" : "pin",
+                isActive: store.preferences.windowPinMode == .desktopPinned,
+                helpText: store.preferences.windowPinMode == .desktopPinned
+                    ? "当前：钉在桌面壁纸层（点击切换为全局置顶）"
+                    : "当前：全局悬浮置顶（点击钉在桌面壁纸层）"
+            ) {
+                HapticEngine.subtleTick()
+                let nextMode: WindowPinMode = (store.preferences.windowPinMode == .desktopPinned)
+                    ? .alwaysOnTop
+                    : .desktopPinned
+                store.preferences.windowPinMode = nextMode
+                interactionState.panel?.applyPinMode(nextMode)
+                store.showToast("窗口模式：\(nextMode.title)")
+            }
+
+            // Collapse Width Button [|]
+            headerIconButton(
+                symbol: "sidebar.left",
+                isActive: false,
+                helpText: "收起为微缩环形表盘窄胶囊"
+            ) {
+                HapticEngine.alignmentClick()
+                store.pinnedItem = nil
+                store.hoveredItem = nil
+                withAnimation(GlassTheme.quintOutAnimation) {
+                    store.isExpanded = false
+                }
+            }
+
+            // Hide Completely to Menu Bar Button
+            headerIconButton(
+                symbol: "eye.slash",
+                isActive: false,
+                helpText: "隐藏插件至顶部状态栏（按 ⌘⇧D 或点击顶部状态栏图标恢复）"
+            ) {
+                interactionState.hideCompletelyToMenuBar()
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.top, 7)
+        .padding(.bottom, 8)
+    }
+
+    private func headerIconButton(
+        symbol: String,
+        isActive: Bool,
+        helpText: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(isActive ? GlassTheme.emerald : GlassTheme.textSecondary)
+                .frame(width: 25, height: 25)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isActive ? GlassTheme.emerald.opacity(0.14) : Color.white.opacity(0.06))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(
+                                    isActive ? GlassTheme.emerald.opacity(0.42) : Color.white.opacity(0.15),
+                                    lineWidth: 0.8
+                                )
+                        )
+                )
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+    }
+
+    private var domainSubtitleText: String {
+        let count = store.preferences.enabledDomains.count
+        if count == CCFDomain.allCases.count {
+            return store.preferences.prioritizeSE ? "全 10 类学科 · SE 软工优先" : "CCF 全部 10 大方向监控中"
+        } else if count == 1, let only = store.preferences.enabledDomains.first {
+            return "\(only.rawValue) · \(only.shortName)"
+        } else {
+            return "已选 \(count) 个 CCF 学科方向"
+        }
+    }
+
+    // MARK: - Search & One-Line Quick Command Bar ("+ tosem r1 45d")
+
+    private var searchAndQuickCommandBar: some View {
+        let isCommandMode = QuickCommandParser.isCommandInput(store.searchText)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: isCommandMode ? "bolt.fill" : "magnifyingglass")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(isCommandMode ? GlassTheme.emerald : GlassTheme.textSecondary)
+
+                TextField("搜索会议/期刊，或输入 + tosem r1 45d", text: $store.searchText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(GlassTheme.textPrimary)
+                    .focused($isSearchFocused)
+                    .onTapGesture {
+                        interactionState.focusWindowForTextInput()
+                        isSearchFocused = true
+                    }
+                    .onSubmit {
+                        if store.executeQuickCommandIfPresent() {
+                            HapticEngine.alignmentClick()
+                        }
+                    }
+                    .onChange(of: store.searchText) { _, newValue in
+                        store.recomputeAll()
+                        if !newValue.isEmpty && !QuickCommandParser.isCommandInput(newValue) {
+                            store.expandedSections = Set(SidebarSection.allCases)
+                        }
+                    }
+
+                if !store.searchText.isEmpty {
+                    Button {
+                        store.searchText = ""
+                        store.recomputeAll()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(GlassTheme.textMuted)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text("⌘F")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(GlassTheme.textSecondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                .fill(Color.white.opacity(0.09))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7)
+                                )
+                        )
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(Color.white.opacity(0.06))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(
+                                isCommandMode || isSearchFocused
+                                ? GlassTheme.emerald.opacity(0.58)
+                                : Color.white.opacity(0.16),
+                                lineWidth: 0.9
+                            )
+                    )
+            )
+
+            // Live Quick Command Preview Pill
+            if let preview = store.liveQuickCommandPreview {
+                HStack(spacing: 6) {
+                    Text(preview.previewDescription)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(GlassTheme.emerald)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button("创建 ⏎") {
+                        HapticEngine.alignmentClick()
+                        store.executeQuickCommandIfPresent()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color(red: 0.04, green: 0.14, blue: 0.06))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(GlassTheme.emerald))
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(GlassTheme.emerald.opacity(0.12))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(GlassTheme.emerald.opacity(0.36), lineWidth: 0.8)
+                        )
+                )
+            }
+        }
+    }
+
+    // MARK: - Active Sprint / 72h Crunch Cabin HUD (with Checklist + Local Paper PDF Page Watcher)
+
+    private func activeSprintCabinHUD(_ sprint: ActiveSprintConfig) -> some View {
+        let sprintItem = store.activeSprintItem
+        let targetDate = sprintItem?.targetDate
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Image(systemName: "flame.fill")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(GlassTheme.lockAmber)
+
+                Text("冲刺舱 · \(sprint.targetDisplayTitle)")
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(GlassTheme.textPrimary)
+                    .lineLimit(1)
+
+                Spacer()
+
+                if let targetDate {
+                    Text(DeadlineTimeEngine.formatSprintPrecisionCountdown(to: targetDate, from: store.now))
+                        .font(.system(size: 11.5, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(GlassTheme.lockAmber)
+                }
+
+                Button {
+                    store.activeSprint = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(GlassTheme.textMuted)
+                }
+                .buttonStyle(.plain)
+                .help("退出冲刺舱")
+            }
+
+            // Local Compiled Paper PDF Page Watcher Strip
+            HStack(spacing: 6) {
+                Button {
+                    pickLocalPaperPDF()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "doc.richtext")
+                            .font(.system(size: 10))
+                        if let pdf = store.sprintPDFStatus {
+                            Text("\(pdf.fileName) · \(pdf.summaryText)")
+                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                .lineLimit(1)
+                        } else {
+                            Text("绑定论文 PDF 监测页数")
+                                .font(.system(size: 10, weight: .medium))
+                        }
+                    }
+                    .foregroundStyle(
+                        (store.sprintPDFStatus?.isOverLimit == true)
+                        ? GlassTheme.urgentCoral
+                        : GlassTheme.emerald
+                    )
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(
+                                ((store.sprintPDFStatus?.isOverLimit == true) ? GlassTheme.urgentCoral : GlassTheme.emerald)
+                                    .opacity(0.13)
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+
+                if store.sprintPDFStatus != nil {
+                    HStack(spacing: 3) {
+                        Button("−") { store.adjustSprintPageLimit(delta: -1) }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(GlassTheme.textSecondary)
+                            .frame(width: 16, height: 16)
+                            .background(Circle().fill(Color.white.opacity(0.08)))
+                        Button("+") { store.adjustSprintPageLimit(delta: 1) }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(GlassTheme.textSecondary)
+                            .frame(width: 16, height: 16)
+                            .background(Circle().fill(Color.white.opacity(0.08)))
+                    }
+                    .help("调整目标页数上限")
+                }
+
+                Spacer()
+
+                Text("自检 \(sprint.completedCount)/\(sprint.checklist.count)")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(GlassTheme.textSecondary)
+            }
+
+            // Compact Checklist Items
+            VStack(alignment: .leading, spacing: 3.5) {
+                ForEach(sprint.checklist) { chk in
+                    Button {
+                        HapticEngine.subtleTick()
+                        store.toggleSprintChecklistItem(chk.id)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: chk.isDone ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(chk.isDone ? GlassTheme.emerald : GlassTheme.textMuted)
+                            Text(chk.title)
+                                .font(.system(size: 10.5, weight: chk.isDone ? .regular : .medium))
+                                .strikethrough(chk.isDone, color: GlassTheme.textMuted)
+                                .foregroundStyle(chk.isDone ? GlassTheme.textMuted : GlassTheme.textPrimary)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.black.opacity(0.28))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(GlassTheme.lockAmber.opacity(0.42), lineWidth: 0.9)
+                )
+        )
+    }
+
+    private func pickLocalPaperPDF() {
+        let openPanel = NSOpenPanel()
+        openPanel.allowedContentTypes = [.pdf]
+        openPanel.canChooseFiles = true
+        openPanel.canChooseDirectories = false
+        openPanel.allowsMultipleSelection = false
+        openPanel.prompt = "绑定监控"
+        openPanel.message = "选择本地 LaTeX / Word 编译输出的论文 PDF 文件，每次重编译自动核对页数上限"
+        NSApp.activate(ignoringOtherApps: true)
+        if openPanel.runModal() == .OK, let url = openPanel.url {
+            store.linkLocalPaperPDF(path: url.path)
+        }
+    }
+
+    // MARK: - CCF Rank & Domain Quick Filter Strip
+
+    private var quickFilterStrip: some View {
+        HStack(spacing: 5) {
+            let allRanksSelected = store.preferences.enabledRanks.count == 3
+            filterChip(label: "全部", isSelected: allRanksSelected, tint: GlassTheme.emerald) {
+                store.selectAllRanks()
+            }
+
+            ForEach(CCFRank.standardTiers) { rank in
+                let selected = store.preferences.enabledRanks.contains(rank) && !allRanksSelected
+                filterChip(
+                    label: "CCF \(rank.rawValue)",
+                    isSelected: selected,
+                    tint: GlassTheme.rankColor(rank)
+                ) {
+                    if allRanksSelected {
+                        store.preferences.enabledRanks = [rank]
+                    } else {
+                        store.toggleRankFilter(rank)
+                    }
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                withAnimation(GlassTheme.quintOutAnimation) {
+                    store.isShowingDomainPopover.toggle()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(store.preferences.enabledDomains.count == 10 ? "全10类" : "\(store.preferences.enabledDomains.count)学科")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Image(systemName: store.isShowingDomainPopover ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                }
+                .foregroundStyle(store.isShowingDomainPopover ? GlassTheme.emerald : GlassTheme.textSecondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.white.opacity(store.isShowingDomainPopover ? 0.14 : 0.07))
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    store.isShowingDomainPopover ? GlassTheme.emerald.opacity(0.45) : Color.white.opacity(0.15),
+                                    lineWidth: 0.8
+                                )
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func filterChip(label: String, isSelected: Bool, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 10.5, weight: isSelected ? .bold : .medium, design: .rounded))
+                .foregroundStyle(isSelected ? tint : GlassTheme.textSecondary)
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(isSelected ? tint.opacity(0.16) : Color.white.opacity(0.05))
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(isSelected ? tint.opacity(0.48) : Color.white.opacity(0.12), lineWidth: 0.8)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var domainFilterMatrix: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("CCF 10 大学科方向筛选")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(GlassTheme.textPrimary)
+                Spacer()
+                Button("仅看 SE 软工") {
+                    store.focusOnlySoftwareEngineering()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(GlassTheme.emerald)
+
+                Text("·").foregroundStyle(GlassTheme.textMuted)
+
+                Button("全选 10 类") {
+                    store.enableAllTenDomains()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(GlassTheme.textSecondary)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 5) {
+                ForEach(CCFDomain.allCases) { dom in
+                    let on = store.preferences.enabledDomains.contains(dom)
+                    Button {
+                        store.toggleDomain(dom)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(on ? GlassTheme.emerald : GlassTheme.textMuted)
+                            Text("\(dom.rawValue) \(dom.shortName)")
+                                .font(.system(size: 10.5, weight: on ? .semibold : .regular))
+                                .foregroundStyle(on ? GlassTheme.textPrimary : GlassTheme.textSecondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(on ? GlassTheme.emerald.opacity(0.11) : Color.white.opacity(0.04))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.black.opacity(0.28))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                )
+        )
+    }
+
+    // MARK: - Accordion Section & Temporal Horizon Optical Spine
+
+    @ViewBuilder
+    private func accordionSectionView(_ section: SidebarSection) -> some View {
+        let isOpen = store.expandedSections.contains(section)
+        let rowKey = "sec-\(section.rawValue)"
+        let isHovered = interactionState.hoveredRowID == rowKey
+        let isActive = store.activeSection == section
+        let items = itemsForSection(section)
+        let badge = section == .notifications ? (items.count + store.unreadDiffCount) : items.count
+
+        VStack(alignment: .leading, spacing: 2) {
+            Button {
+                HapticEngine.subtleTick()
+                store.activeSection = section
+                withAnimation(GlassTheme.quintOutAnimation) {
+                    if isOpen {
+                        store.expandedSections.remove(section)
+                    } else {
+                        store.expandedSections.insert(section)
+                    }
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: section.symbolName)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(isActive || isHovered ? GlassTheme.emerald : GlassTheme.textSecondary)
+                        .frame(width: 18)
+
+                    Text(section.title)
+                        .font(.system(size: 13, weight: isActive ? .semibold : .medium))
+                        .foregroundStyle(GlassTheme.textPrimary)
+
+                    Spacer()
+
+                    if section == .overview && store.urgentBadgeCount > 0 {
+                        Circle()
+                            .fill(GlassTheme.urgentCoral)
+                            .frame(width: 6, height: 6)
+                            .shadow(color: GlassTheme.urgentCoral.opacity(0.7), radius: 3)
+                    } else if badge > 0 {
+                        EmeraldCountBadge(count: badge)
+                    }
+
+                    Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(GlassTheme.textMuted)
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 35)
+                .background(
+                    ZStack {
+                        if isHovered || (isActive && interactionState.hoveredRowID == nil) {
+                            slidingFrostedPill
+                                .matchedGeometryEffect(id: "SlidingHoverPill", in: hoverNamespace)
+                        }
+                    }
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 10)
+            .onHover { inside in
+                withAnimation(GlassTheme.quintOutAnimation) {
+                    if inside {
+                        interactionState.hoveredRowID = rowKey
+                    } else if interactionState.hoveredRowID == rowKey {
+                        interactionState.hoveredRowID = nil
+                    }
+                }
+            }
+
+            // V2 Temporal Horizon Optical Spine + Sub-Tree
+            if isOpen {
+                HStack(alignment: .top, spacing: 0) {
+                    temporalHorizonSpine(for: section, itemCount: items.count)
+                        .padding(.leading, 14)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        if section == .notifications && !store.diffNotices.filter({ !$0.isRead }).isEmpty {
+                            unreadDiffBanner
+                        }
+
+                        if section == .journals {
+                            journalSubTabSelector
+                        }
+
+                        if section == .revisions {
+                            addRevisionInlineButton
+                        }
+
+                        if items.isEmpty {
+                            emptySectionHint(for: section)
+                        } else {
+                            let displayed = Array(items.prefix(section == .journals && interactionState.journalSubTab == 1 ? 60 : 35))
+                            ForEach(displayed) { item in
+                                venueTreeRow(item: item, section: section)
+                            }
+                        }
+                    }
+                    .padding(.leading, 6)
+                    .padding(.trailing, 10)
+                    .padding(.vertical, 3)
+                }
+                .transition(.opacity)
+            }
+        }
+    }
+
+    /// 非线性时间引力光纤刻度轴（7d · 30d · 90d），带鼠标游标联动光点
+    private func temporalHorizonSpine(for section: SidebarSection, itemCount: Int) -> some View {
+        let showTicks = itemCount >= 4 && !(section == .journals && interactionState.journalSubTab == 1)
+
+        return GeometryReader { geo in
+            let h = max(geo.size.height, 24)
+            ZStack(alignment: .top) {
+                // Optical fiber core line
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                GlassTheme.urgentCoral.opacity(0.38),
+                                GlassTheme.emerald.opacity(0.32),
+                                Color.white.opacity(0.08)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(width: 1.2, height: h)
+                    .offset(x: 8)
+
+                if showTicks {
+                    horizonTick(label: "7d", y: min(h - 14, 20), color: GlassTheme.urgentCoral)
+                    if h > 130 {
+                        horizonTick(label: "30d", y: min(h - 16, h * 0.44), color: GlassTheme.emerald)
+                    }
+                    if h > 250 {
+                        horizonTick(label: "90d", y: min(h - 16, h * 0.80), color: GlassTheme.rankCCyan)
+                    }
+
+                    // Live sliding optical caliper bead mapped to hovered item's remaining days
+                    if let days = interactionState.hoveredRowHorizonDays,
+                       interactionState.hoveredRowID?.hasPrefix("\(section.rawValue)-") == true {
+                        let norm = min(1.0, max(0.0, log(max(1.0, days + 1.0)) / log(120.0)))
+                        let beadY = 12.0 + CGFloat(norm) * max(10.0, h - 24.0)
+                        Circle()
+                            .fill(GlassTheme.emerald)
+                            .frame(width: 6, height: 6)
+                            .shadow(color: GlassTheme.emerald, radius: 5)
+                            .offset(x: 8, y: beadY)
+                    }
+                }
+            }
+        }
+        .frame(width: 24)
+    }
+
+    private func horizonTick(label: String, y: CGFloat, color: Color) -> some View {
+        HStack(spacing: 1.5) {
+            Text(label)
+                .font(.system(size: 7.5, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(color.opacity(0.78))
+            Rectangle()
+                .fill(color.opacity(0.55))
+                .frame(width: 4, height: 1)
+        }
+        .offset(x: -1, y: y)
+    }
+
+    private var slidingFrostedPill: some View {
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [
+                        Color.white.opacity(0.14),
+                        Color.white.opacity(0.05)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.32),
+                                Color.white.opacity(0.08)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.85
+                    )
+            )
+    }
+
+    // MARK: - Venue Row with Optical Edge Caustics (Replacing Heavy Red Boxes) & Hard Abstract Lock Warning
+
+    @ViewBuilder
+    private func venueTreeRow(item: TrackedDisplayItem, section: SidebarSection) -> some View {
+        let rowKey = "\(section.rawValue)-\(item.id)"
+        let isHovered = interactionState.hoveredRowID == rowKey
+        let isPinned = store.pinnedItem?.id == item.id
+        let urgent = DeadlineTimeEngine.isUrgent(item.targetDate, from: store.now)
+        let hardAbsLock = DeadlineTimeEngine.hasHardAbstractLockWarning(item, from: store.now)
+        let isSprinting = store.activeSprint?.targetWatchKey == item.watchKey
+        let maskPersonal = store.isPrivacyMaskActive && item.category == .personalRevision
+
+        Button {
+            HapticEngine.subtleTick()
+            withAnimation(GlassTheme.quintOutAnimation) {
+                if store.pinnedItem?.id == item.id {
+                    store.pinnedItem = nil
+                } else {
+                    store.pinnedItem = item
+                    interactionState.triggerDetailChoreography(for: item.id)
+                }
+            }
+        } label: {
+            HStack(spacing: 7) {
+                CCFRankBadge(rank: item.rank)
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    HStack(spacing: 4) {
+                        Text(item.abbr)
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(GlassTheme.textPrimary)
+                            .lineLimit(1)
+
+                        if let yr = item.yearLabel {
+                            Text("'\(yr.suffix(2))")
+                                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(GlassTheme.textMuted)
+                        }
+
+                        if isSprinting {
+                            Image(systemName: "flame.fill")
+                                .font(.system(size: 9))
+                                .foregroundStyle(GlassTheme.lockAmber)
+                        } else if store.isWatched(item) {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 8.5))
+                                .foregroundStyle(GlassTheme.rankAGold)
+                        }
+
+                        if hardAbsLock {
+                            Text("摘要锁")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(GlassTheme.lockAmber)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 0.5)
+                                .background(Capsule().fill(GlassTheme.lockAmber.opacity(0.16)))
+                        } else if item.isExtended {
+                            Text("延期")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(GlassTheme.emerald)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 0.5)
+                                .background(Capsule().fill(GlassTheme.emerald.opacity(0.16)))
+                        }
+                    }
+
+                    Text(maskPersonal ? "🔒 在投稿件（组会隐私保护中）" : rowSubtitle(for: item))
+                        .font(.system(size: 10, weight: .regular))
+                        .foregroundStyle(GlassTheme.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                // Optical Caustic Countdown Readout (crisp high-contrast numerals + micro status dot instead of heavy red fill)
+                if let target = item.targetDate {
+                    HStack(spacing: 4.5) {
+                        if urgent || hardAbsLock {
+                            Circle()
+                                .fill(hardAbsLock ? GlassTheme.lockAmber : GlassTheme.urgentCoral)
+                                .frame(width: 5, height: 5)
+                                .shadow(color: hardAbsLock ? GlassTheme.lockAmber : GlassTheme.urgentCoral, radius: 3)
+                        }
+
+                        Text(DeadlineTimeEngine.formatCompactCountdown(to: target, from: store.now))
+                            .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(
+                                hardAbsLock
+                                ? GlassTheme.lockAmber
+                                : (urgent
+                                   ? Color.white
+                                   : (item.category == .notificationAndRebuttal ? GlassTheme.emerald : GlassTheme.textPrimary.opacity(0.90)))
+                            )
+                    }
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.white.opacity(urgent ? 0.09 : 0.04))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(
+                                        hardAbsLock
+                                        ? GlassTheme.lockAmber.opacity(0.48)
+                                        : (urgent ? GlassTheme.urgentCoral.opacity(0.45) : Color.white.opacity(0.08)),
+                                        lineWidth: 0.8
+                                    )
+                            )
+                    )
+                } else {
+                    Text("滚动")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(GlassTheme.textMuted)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                ZStack {
+                    if isHovered {
+                        slidingFrostedPill
+                            .matchedGeometryEffect(id: "SlidingHoverPill", in: hoverNamespace)
+                    } else if isPinned {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(GlassTheme.emerald.opacity(0.13))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(GlassTheme.emerald.opacity(0.45), lineWidth: 0.85)
+                            )
+                    } else if urgent {
+                        // Subtle localized optical caustic refraction on urgent row edge
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        GlassTheme.urgentCoral.opacity(0.09),
+                                        Color.clear
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .center
+                                )
+                            )
+                    }
+                }
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            withAnimation(GlassTheme.quintOutAnimation) {
+                if inside {
+                    interactionState.hoveredRowID = rowKey
+                    if let d = item.targetDate {
+                        interactionState.hoveredRowHorizonDays = max(0, d.timeIntervalSince(store.now) / 86400.0)
+                    } else {
+                        interactionState.hoveredRowHorizonDays = nil
+                    }
+                    store.hoveredItem = item
+                    if store.pinnedItem == nil {
+                        interactionState.triggerDetailChoreography(for: item.id)
+                    }
+                } else if interactionState.hoveredRowID == rowKey {
+                    interactionState.hoveredRowID = nil
+                    interactionState.hoveredRowHorizonDays = nil
+                }
+            }
+        }
+    }
+
+    private func rowSubtitle(for item: TrackedDisplayItem) -> String {
+        switch item.category {
+        case .conferenceSubmission, .notificationAndRebuttal:
+            return "\(item.domain.shortName) · \(item.milestoneKind.label)"
+        case .specialIssueAndJF:
+            return item.fullName
+        case .coreJournal:
+            if !item.openSpecialIssues.isEmpty {
+                return "\(item.domain.shortName) · \(item.openSpecialIssues.count) 个开放特刊"
+            }
+            return "\(item.domain.shortName) · \(item.publisher ?? "核心期刊")"
+        case .personalRevision:
+            return "\(item.roundComment ?? "返修") · \(item.fullName)"
+        }
+    }
+
+    private func itemsForSection(_ section: SidebarSection) -> [TrackedDisplayItem] {
+        switch section {
+        case .overview:
+            return store.overviewItems
+        case .notifications:
+            return store.notificationItems
+        case .conferences:
+            return store.conferenceItems
+        case .journals:
+            return interactionState.journalSubTab == 0 ? store.specialIssueItems : store.coreJournalItems
+        case .revisions:
+            return store.personalRevisionItems
+        }
+    }
+
+    private var journalSubTabSelector: some View {
+        HStack(spacing: 6) {
+            subTabPill(title: "特刊 & JF (\(store.specialIssueItems.count))", index: 0)
+            subTabPill(title: "核心刊库 (\(store.coreJournalItems.count))", index: 1)
+            Spacer()
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 3)
+    }
+
+    private func subTabPill(title: String, index: Int) -> some View {
+        let active = interactionState.journalSubTab == index
+        return Button {
+            HapticEngine.subtleTick()
+            withAnimation(.easeOut(duration: 0.18)) {
+                interactionState.journalSubTab = index
+            }
+        } label: {
+            Text(title)
+                .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                .foregroundStyle(active ? GlassTheme.emerald : GlassTheme.textSecondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(active ? GlassTheme.emerald.opacity(0.15) : Color.white.opacity(0.05))
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var unreadDiffBanner: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("最新征稿 / 延期动态")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(GlassTheme.emerald)
+                Spacer()
+                Button("标记已读") {
+                    store.markAllDiffNoticesRead()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10))
+                .foregroundStyle(GlassTheme.textSecondary)
+            }
+            ForEach(store.diffNotices.filter { !$0.isRead }.prefix(3)) { diff in
+                Text("• \(diff.venueTitle)：\(diff.summary)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(GlassTheme.textPrimary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(GlassTheme.emerald.opacity(0.12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(GlassTheme.emerald.opacity(0.35), lineWidth: 0.8)
+                )
+        )
+    }
+
+    private var addRevisionInlineButton: some View {
+        Button {
+            store.openQuickAddRevision()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "plus.circle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(GlassTheme.emerald)
+                Text("新增在投论文 / 期刊返修截止日")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(GlassTheme.textPrimary)
+                Spacer()
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6.5)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(GlassTheme.emerald.opacity(0.11))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(GlassTheme.emerald.opacity(0.32), lineWidth: 0.8)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func emptySectionHint(for section: SidebarSection) -> some View {
+        Text(section == .revisions ? "暂无在投返修记录，也可在顶部搜索框输入 + tosem r1 45d 一键创建" : "当前筛选条件下暂无匹配条目")
+            .font(.system(size: 10.5))
+            .foregroundStyle(GlassTheme.textMuted)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+    }
+
+    // MARK: - Bottom Action Strip
+
+    private var bottomActionStrip: some View {
+        HStack(spacing: 6) {
+            Button {
+                store.isShowingAddRevision = false
+                store.isShowingSettings = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 11.5))
+                    Text("偏好设置")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(GlassTheme.textSecondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.05)))
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                Task { await store.refreshRemoteFeeds(silent: false) }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 11))
+                    Text(store.isSyncing ? "同步中..." : "刷新数据")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(store.isSyncing ? GlassTheme.emerald : GlassTheme.textSecondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.05)))
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+
+            Button {
+                store.openQuickAddRevision()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Color(red: 0.04, green: 0.14, blue: 0.06))
+                    .frame(width: 27, height: 27)
+                    .background(Circle().fill(GlassTheme.emerald))
+            }
+            .buttonStyle(.plain)
+            .help("新增在投论文 / 返修截止日")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+}

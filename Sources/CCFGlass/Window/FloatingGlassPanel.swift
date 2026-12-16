@@ -1,0 +1,731 @@
+import AppKit
+import SwiftUI
+import Carbon
+import CCFGlassCore
+
+@MainActor
+public final class PanelInteractionState: ObservableObject {
+    public static let canvasWidth: CGFloat = 676
+    public static let canvasHeight: CGFloat = 690
+    public static let collapsedWidth: CGFloat = 58
+    public static let expandedWidth: CGFloat = 332
+    public static let horizontalPad: CGFloat = 12
+    public static let dockedEdgeGap: CGFloat = 6
+    public static let magneticSnapZone: CGFloat = 46
+
+    @Published public var interactiveRects: [CGRect] = []
+    @Published public var flipDetailToLeft: Bool = false
+    @Published public var previewSnapSide: EdgeDockSide = .none
+    @Published public var isEdgeTucked: Bool = false
+    @Published public var edgePeekAnticipation: Bool = false
+
+    // 3-Stage Staggered Detail Card Choreography State
+    @Published public var activeChoreographedItemID: String?
+    @Published public var detailStage1CardSettled: Bool = true
+    @Published public var detailStage2HeroUnblurred: Bool = true
+    @Published public var detailStage3ChartTrim: CGFloat = 1.0
+
+    @Published public var hoveredRailKey: String?
+    @Published public var hoveredRowID: String?
+    @Published public var hoveredRowHorizonDays: Double?
+    @Published public var journalSubTab: Int = 0
+    @Published public var hoveredChartYear: Int?
+    @Published public var isCursorInsideDetailCard: Bool = false
+
+    // Add Revision Form Draft State
+    @Published public var draftVenueAbbr: String = "TOSEM"
+    @Published public var draftPaperTitle: String = ""
+    @Published public var draftDomain: CCFDomain = .SE
+    @Published public var draftRank: CCFRank = .A
+    @Published public var draftStageLabel: String = "Major Revision (R1)"
+    @Published public var draftDeadlineDate: Date = Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date()
+    @Published public var draftNotes: String = ""
+
+    public weak var panel: FloatingGlassPanel?
+    public weak var store: CCFDataStore?
+
+    private var autoHideTimer: Timer?
+    private var cursorOutsideTicks: Int = 0
+    private var lastTuckTimestamp: Date = .distantPast
+
+    public init() {
+        startAutoHideMonitor()
+    }
+
+    public var currentMainIslandWidth: CGFloat {
+        guard let store else { return Self.expandedWidth }
+        return store.isExpanded ? Self.expandedWidth : Self.collapsedWidth
+    }
+
+    public func resetRevisionDraft(from store: CCFDataStore) {
+        draftVenueAbbr = store.prefilledRevisionVenue
+        draftPaperTitle = ""
+        draftDomain = store.prefilledRevisionDomain
+        draftRank = store.prefilledRevisionRank
+        draftStageLabel = "Major Revision (R1)"
+        draftDeadlineDate = Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date()
+        draftNotes = ""
+    }
+
+    public func focusWindowForTextInput() {
+        NSApp.activate(ignoringOtherApps: true)
+        panel?.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: - Exact Screen Geometry of Visible Main Glass Island
+
+    public func mainIslandScreenRangeX(forWindowMinX winX: CGFloat, flipLeft: Bool? = nil) -> (minX: CGFloat, maxX: CGFloat) {
+        let flip = flipLeft ?? flipDetailToLeft
+        let w = currentMainIslandWidth
+        if flip {
+            let maxX = winX + Self.canvasWidth - Self.horizontalPad
+            return (maxX - w, maxX)
+        } else {
+            let minX = winX + Self.horizontalPad
+            return (minX, minX + w)
+        }
+    }
+
+    private func activeScreen(for windowFrame: NSRect? = nil) -> NSScreen? {
+        if let f = windowFrame {
+            let center = NSPoint(x: f.midX, y: f.midY)
+            if let match = NSScreen.screens.first(where: { $0.frame.contains(center) }) {
+                return match
+            }
+        }
+        return panel?.screen ?? NSScreen.main ?? NSScreen.screens.first
+    }
+
+    // MARK: - Live Dragging with Zero-Jump Flip Compensation & Magnetic Edge Preview
+
+    public func dragWindow(toProposedOrigin proposed: NSPoint, adjustAnchorOrigin anchorOrigin: inout NSPoint) {
+        guard let panel else { return }
+        if isEdgeTucked {
+            isEdgeTucked = false
+        }
+
+        var winOrigin = proposed
+        let w = currentMainIslandWidth
+        let range = mainIslandScreenRangeX(forWindowMinX: winOrigin.x)
+        let islandCenterX = (range.minX + range.maxX) * 0.5
+
+        if let screen = activeScreen(for: NSRect(origin: winOrigin, size: FloatingGlassPanel.canvasSize)) {
+            let vis = screen.visibleFrame
+            // Clamp Y comfortably inside screen
+            winOrigin.y = min(max(vis.minY - Self.canvasHeight + 140, winOrigin.y), vis.maxY - 80)
+
+            // Hysteresis flip across screen horizontal center without any visual pixel jump
+            let midX = vis.midX
+            let desiredFlip: Bool
+            if islandCenterX > midX + 36 {
+                desiredFlip = true
+            } else if islandCenterX < midX - 36 {
+                desiredFlip = false
+            } else {
+                desiredFlip = flipDetailToLeft
+            }
+
+            if desiredFlip != flipDetailToLeft {
+                let shift = Self.canvasWidth - 2 * Self.horizontalPad - w
+                if desiredFlip {
+                    // false -> true: island inside window moves right by +shift, so move window left by -shift
+                    winOrigin.x -= shift
+                    anchorOrigin.x -= shift
+                } else {
+                    // true -> false: island inside window moves left by -shift, so move window right by +shift
+                    winOrigin.x += shift
+                    anchorOrigin.x += shift
+                }
+                flipDetailToLeft = desiredFlip
+            }
+
+            // Magnetic edge attraction & glow indicator when within magneticSnapZone (46pt)
+            let updatedRange = mainIslandScreenRangeX(forWindowMinX: winOrigin.x)
+            let distLeft = updatedRange.minX - vis.minX
+            let distRight = vis.maxX - updatedRange.maxX
+
+            if distLeft <= Self.magneticSnapZone {
+                if previewSnapSide != .left {
+                    previewSnapSide = .left
+                    HapticEngine.alignmentClick()
+                }
+                if distLeft < 18 {
+                    winOrigin.x = vis.minX + Self.dockedEdgeGap - Self.horizontalPad
+                }
+            } else if distRight <= Self.magneticSnapZone {
+                if previewSnapSide != .right {
+                    previewSnapSide = .right
+                    HapticEngine.alignmentClick()
+                }
+                if distRight < 18 {
+                    winOrigin.x = vis.maxX - Self.dockedEdgeGap - (Self.canvasWidth - Self.horizontalPad)
+                }
+            } else {
+                previewSnapSide = .none
+            }
+        }
+
+        panel.setFrameOrigin(winOrigin)
+    }
+
+    public func completeWindowDrag() {
+        guard let panel else { return }
+        let snapTarget = previewSnapSide
+        previewSnapSide = .none
+
+        if snapTarget == .left || snapTarget == .right {
+            snapToEdge(snapTarget, animated: true)
+        } else {
+            store?.preferences.edgeDockSide = .none
+            saveWindowState(origin: panel.frame.origin)
+        }
+    }
+
+    // MARK: - Magnetic Screen-Edge Snapping & Auto-Hide Tuck
+
+    public func snapToEdge(_ side: EdgeDockSide, animated: Bool = true, showFeedback: Bool = true) {
+        guard let panel, let screen = activeScreen() else { return }
+        let vis = screen.visibleFrame
+        isEdgeTucked = false
+        cursorOutsideTicks = 0
+
+        let targetX: CGFloat
+        switch side {
+        case .left:
+            flipDetailToLeft = false
+            targetX = vis.minX + Self.dockedEdgeGap - Self.horizontalPad
+        case .right:
+            flipDetailToLeft = true
+            targetX = vis.maxX - Self.dockedEdgeGap - (Self.canvasWidth - Self.horizontalPad)
+        case .none:
+            store?.preferences.edgeDockSide = .none
+            saveWindowState(origin: panel.frame.origin)
+            return
+        }
+
+        let clampedY = min(max(vis.minY + 12, panel.frame.origin.y), vis.maxY - Self.canvasHeight - 8)
+        let targetOrigin = NSPoint(x: targetX, y: clampedY)
+
+        store?.preferences.edgeDockSide = side
+        if !panel.isVisible {
+            panel.orderFrontRegardless()
+        }
+
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().setFrameOrigin(targetOrigin)
+            }
+        } else {
+            panel.setFrameOrigin(targetOrigin)
+        }
+
+        saveWindowState(origin: targetOrigin)
+        if showFeedback {
+            HapticEngine.alignmentClick()
+            store?.showToast(side == .left ? "⇤ 已吸附到屏幕左侧边缘" : "⇥ 已吸附到屏幕右侧边缘")
+        }
+    }
+
+    public func snapToNearestEdgeAndTuck() {
+        guard let panel, let screen = activeScreen() else { return }
+        var side = store?.preferences.edgeDockSide ?? .none
+        if side == .none {
+            let range = mainIslandScreenRangeX(forWindowMinX: panel.frame.minX)
+            let center = (range.minX + range.maxX) * 0.5
+            side = (center <= screen.visibleFrame.midX) ? .left : .right
+            store?.preferences.edgeDockSide = side
+        }
+        tuckToDockedEdge(side: side)
+    }
+
+    public func tuckToDockedEdge(side explicitSide: EdgeDockSide? = nil) {
+        guard let panel, let screen = activeScreen() else { return }
+        let side = explicitSide ?? store?.preferences.edgeDockSide ?? .left
+        guard side != .none else {
+            snapToNearestEdgeAndTuck()
+            return
+        }
+
+        let vis = screen.visibleFrame
+        store?.pinnedItem = nil
+        store?.hoveredItem = nil
+        store?.isShowingDomainPopover = false
+        flipDetailToLeft = (side == .right)
+
+        let targetX: CGFloat = (side == .left)
+            ? vis.minX
+            : (vis.maxX - Self.canvasWidth)
+        let clampedY = min(max(vis.minY + 20, panel.frame.origin.y), vis.maxY - Self.canvasHeight - 10)
+        lastTuckTimestamp = Date()
+
+        withAnimation(GlassTheme.quintOutAnimation) {
+            isEdgeTucked = true
+            edgePeekAnticipation = false
+        }
+        HapticEngine.alignmentClick()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.20
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrameOrigin(NSPoint(x: targetX, y: clampedY))
+        }
+    }
+
+    public func untuckFromEdge(fromHover: Bool = false) {
+        guard isEdgeTucked else { return }
+        if fromHover && Date().timeIntervalSince(lastTuckTimestamp) < 0.45 {
+            return
+        }
+        let side = store?.preferences.edgeDockSide ?? (flipDetailToLeft ? .right : .left)
+        cursorOutsideTicks = 0
+        edgePeekAnticipation = false
+        HapticEngine.alignmentClick()
+        withAnimation(GlassTheme.quintOutAnimation) {
+            isEdgeTucked = false
+        }
+        snapToEdge(side == .none ? .left : side, animated: true, showFeedback: false)
+    }
+
+    // MARK: - Complete Hide & Summon
+
+    public func hideCompletelyToMenuBar() {
+        store?.pinnedItem = nil
+        store?.hoveredItem = nil
+        panel?.orderOut(nil)
+    }
+
+    public func showPanelFromMenuBarOrHotkey() {
+        guard let panel else { return }
+        if isEdgeTucked {
+            panel.orderFrontRegardless()
+            untuckFromEdge()
+        } else {
+            panel.orderFrontRegardless()
+            if let side = store?.preferences.edgeDockSide, side != .none {
+                snapToEdge(side, animated: false, showFeedback: false)
+            }
+        }
+    }
+
+    public func toggleVisibilityFromShortcutOrMenuBar() {
+        guard let panel else { return }
+        if !panel.isVisible || isEdgeTucked {
+            showPanelFromMenuBarOrHotkey()
+        } else {
+            hideCompletelyToMenuBar()
+        }
+    }
+
+    public func restoreSavedPositionOnLaunch() {
+        guard let panel else { return }
+        if let side = store?.preferences.edgeDockSide, side != .none {
+            snapToEdge(side, animated: false, showFeedback: false)
+            return
+        }
+        flipDetailToLeft = UserDefaults.standard.bool(forKey: "ccfglass.win.flipLeft")
+        if let screen = activeScreen() {
+            let range = mainIslandScreenRangeX(forWindowMinX: panel.frame.minX)
+            if range.maxX > screen.visibleFrame.maxX + 20 || range.minX < screen.visibleFrame.minX - 20 {
+                snapToEdge(.left, animated: false, showFeedback: false)
+                store?.preferences.edgeDockSide = .none
+            }
+        }
+    }
+
+    public func saveWindowState(origin: NSPoint) {
+        UserDefaults.standard.set(Double(origin.x), forKey: "ccfglass.win.x")
+        UserDefaults.standard.set(Double(origin.y), forKey: "ccfglass.win.y")
+        UserDefaults.standard.set(flipDetailToLeft, forKey: "ccfglass.win.flipLeft")
+        UserDefaults.standard.set(true, forKey: "ccfglass.win.hasSavedOrigin")
+    }
+
+    // MARK: - 3-Stage Staggered Detail Card Settle Choreography
+
+    public func triggerDetailChoreography(for itemID: String) {
+        if GlassTheme.useInWindowPreviewMaterial {
+            activeChoreographedItemID = itemID
+            detailStage1CardSettled = true
+            detailStage2HeroUnblurred = true
+            detailStage3ChartTrim = 1.0
+            return
+        }
+        guard activeChoreographedItemID != itemID else { return }
+        activeChoreographedItemID = itemID
+        hoveredChartYear = nil
+
+        // Reset before 3-beat reveal
+        detailStage1CardSettled = false
+        detailStage2HeroUnblurred = false
+        detailStage3ChartTrim = 0.0
+
+        // T+0ms: Glass container glides 8pt into place (ease-out-quint)
+        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.26)) {
+            detailStage1CardSettled = true
+        }
+
+        // T+45ms: Hero countdown numeral condenses from soft blur to sharp crispness
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 45_000_000)
+            guard let self, self.activeChoreographedItemID == itemID else { return }
+            withAnimation(.easeOut(duration: 0.22)) {
+                self.detailStage2HeroUnblurred = true
+            }
+        }
+
+        // T+85ms: 5-year submission bars rise & glowing emerald trend curve draws left-to-right
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 85_000_000)
+            guard let self, self.activeChoreographedItemID == itemID else { return }
+            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.46)) {
+                self.detailStage3ChartTrim = 1.0
+            }
+        }
+    }
+
+    // MARK: - Reliable Screen-Coordinate Auto-Hide & Edge Anticipation Monitor
+
+    private func startAutoHideMonitor() {
+        autoHideTimer = Timer.scheduledTimer(withTimeInterval: 0.20, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.evaluateAutoHideTick()
+            }
+        }
+    }
+
+    private func evaluateAutoHideTick() {
+        // Sync projector / screen-mirroring detection for group-meeting privacy shield
+        let mirrored = CGDisplayIsInMirrorSet(CGMainDisplayID()) != 0
+        store?.updateScreenMirroringState(mirrored)
+
+        guard let panel, let store, panel.isVisible else {
+            cursorOutsideTicks = 0
+            return
+        }
+
+        // Edge Peek Anticipation when tucked: subtly peek +5pt when mouse comes within 42pt of docked bezel
+        if isEdgeTucked {
+            if let screen = activeScreen() {
+                let mouse = NSEvent.mouseLocation
+                let vis = screen.visibleFrame
+                let side = store.preferences.edgeDockSide
+                let nearEdge: Bool
+                if side == .right || flipDetailToLeft {
+                    nearEdge = (vis.maxX - mouse.x) <= 44 && mouse.y >= panel.frame.minY && mouse.y <= panel.frame.maxY
+                } else {
+                    nearEdge = (mouse.x - vis.minX) <= 44 && mouse.y >= panel.frame.minY && mouse.y <= panel.frame.maxY
+                }
+                if edgePeekAnticipation != nearEdge {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        edgePeekAnticipation = nearEdge
+                    }
+                }
+            }
+            return
+        }
+
+        guard !panel.isActivelyDraggingWindow,
+              store.preferences.edgeDockSide != .none,
+              store.preferences.autoHideWhenDocked,
+              !store.isShowingAddRevision,
+              !store.isShowingSettings else {
+            cursorOutsideTicks = 0
+            return
+        }
+
+        // Do not auto-hide while typing in search field
+        if panel.firstResponder is NSTextView {
+            cursorOutsideTicks = 0
+            return
+        }
+
+        let mouseScreen = NSEvent.mouseLocation
+        let winFrame = panel.frame
+        let localX = mouseScreen.x - winFrame.minX
+        let localTopDownY = winFrame.maxY - mouseScreen.y
+        let pt = CGPoint(x: localX, y: localTopDownY)
+
+        let insideAnyIsland = interactiveRects.contains { rect in
+            rect.insetBy(dx: -20, dy: -20).contains(pt)
+        }
+
+        if insideAnyIsland {
+            cursorOutsideTicks = 0
+        } else {
+            cursorOutsideTicks += 1
+            if cursorOutsideTicks >= 3 {
+                cursorOutsideTicks = 0
+                tuckToDockedEdge()
+            }
+        }
+    }
+}
+
+/// 透明区域完全穿透鼠标点击的 HostingView，仅在可见毛玻璃卡片矩形内响应点击/悬停
+public final class PassthroughHostingView<Content: View>: NSHostingView<Content> {
+    public weak var interactionState: PanelInteractionState?
+
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        let rawLocal = convert(point, from: superview)
+        let localPoint = isFlipped
+            ? rawLocal
+            : NSPoint(x: rawLocal.x, y: bounds.height - rawLocal.y)
+        guard let state = interactionState else {
+            return super.hitTest(point)
+        }
+        if state.interactiveRects.isEmpty {
+            let fallbackRect = state.flipDetailToLeft
+                ? CGRect(x: bounds.width - 360, y: 0, width: 360, height: bounds.height)
+                : CGRect(x: 0, y: 0, width: 360, height: bounds.height)
+            return fallbackRect.contains(localPoint) ? super.hitTest(point) : nil
+        }
+        let hitInsideIsland = state.interactiveRects.contains { rect in
+            rect.insetBy(dx: -6, dy: -6).contains(localPoint)
+        }
+        return hitInsideIsland ? super.hitTest(point) : nil
+    }
+}
+
+/// 支持全区域拖拽、左右边缘磁吸、右键快捷菜单与 Esc 快速隐藏的透明悬浮 NSPanel
+public final class FloatingGlassPanel: NSPanel {
+    public static let canvasSize = NSSize(
+        width: PanelInteractionState.canvasWidth,
+        height: PanelInteractionState.canvasHeight
+    )
+
+    public weak var interactionState: PanelInteractionState?
+    public var onRequestContextMenu: ((NSEvent) -> Void)?
+
+    private var isEligibleForDrag: Bool = false
+    public private(set) var isActivelyDraggingWindow: Bool = false
+    private var mouseDownScreenPoint: NSPoint = .zero
+    private var windowOriginAtMouseDown: NSPoint = .zero
+
+    public init() {
+        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let defaultOrigin: NSPoint
+        if UserDefaults.standard.bool(forKey: "ccfglass.win.hasSavedOrigin") {
+            let sx = UserDefaults.standard.double(forKey: "ccfglass.win.x")
+            let sy = UserDefaults.standard.double(forKey: "ccfglass.win.y")
+            defaultOrigin = NSPoint(
+                x: sx,
+                y: min(max(screenFrame.minY - 100, sy), screenFrame.maxY - 100)
+            )
+        } else {
+            defaultOrigin = NSPoint(
+                x: screenFrame.minX + 18,
+                y: screenFrame.maxY - Self.canvasSize.height - 20
+            )
+        }
+
+        let initialRect = NSRect(origin: defaultOrigin, size: Self.canvasSize)
+        super.init(
+            contentRect: initialRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+
+        self.isOpaque = false
+        self.backgroundColor = .clear
+        self.hasShadow = false
+        self.isFloatingPanel = true
+        self.becomesKeyOnlyIfNeeded = true
+        self.hidesOnDeactivate = false
+        self.isMovableByWindowBackground = false
+        self.animationBehavior = .utilityWindow
+        applyPinMode(.alwaysOnTop)
+    }
+
+    public override var canBecomeKey: Bool { true }
+    public override var canBecomeMain: Bool { false }
+
+    public func applyPinMode(_ mode: WindowPinMode) {
+        switch mode {
+        case .alwaysOnTop:
+            self.level = .floating
+            self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            self.orderFrontRegardless()
+        case .desktopPinned:
+            let desktopIconLevel = Int(CGWindowLevelForKey(.desktopIconWindow))
+            self.level = NSWindow.Level(rawValue: desktopIconLevel + 1)
+            self.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+            self.orderFrontRegardless()
+        case .hotkeyOverlay:
+            self.level = .floating
+            self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        }
+    }
+
+    // MARK: - Unified AppKit Event Interceptor (Full-Panel Drag + Right-Click Menu + Esc Hide)
+
+    public override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            if event.modifierFlags.contains(.control) {
+                onRequestContextMenu?(event)
+                return
+            }
+            let hitView = contentView?.hitTest(event.locationInWindow)
+            if shouldBypassWindowDrag(for: hitView) {
+                isEligibleForDrag = false
+            } else {
+                isEligibleForDrag = true
+                isActivelyDraggingWindow = false
+                mouseDownScreenPoint = NSEvent.mouseLocation
+                windowOriginAtMouseDown = self.frame.origin
+            }
+            super.sendEvent(event)
+
+        case .leftMouseDragged:
+            guard isEligibleForDrag else {
+                super.sendEvent(event)
+                return
+            }
+            let currentScreen = NSEvent.mouseLocation
+            let dx = currentScreen.x - mouseDownScreenPoint.x
+            let dy = currentScreen.y - mouseDownScreenPoint.y
+
+            if !isActivelyDraggingWindow && hypot(dx, dy) >= 4.0 {
+                isActivelyDraggingWindow = true
+                NSCursor.closedHand.push()
+                // Release any pressed SwiftUI button state cleanly outside active bounds
+                if let cancelUp = NSEvent.mouseEvent(
+                    with: .leftMouseUp,
+                    location: NSPoint(x: -500, y: -500),
+                    modifierFlags: [],
+                    timestamp: event.timestamp,
+                    windowNumber: self.windowNumber,
+                    context: nil,
+                    eventNumber: event.eventNumber,
+                    clickCount: 1,
+                    pressure: 0
+                ) {
+                    super.sendEvent(cancelUp)
+                }
+            }
+
+            if isActivelyDraggingWindow {
+                let proposed = NSPoint(
+                    x: windowOriginAtMouseDown.x + dx,
+                    y: windowOriginAtMouseDown.y + dy
+                )
+                interactionState?.dragWindow(
+                    toProposedOrigin: proposed,
+                    adjustAnchorOrigin: &windowOriginAtMouseDown
+                )
+                return
+            }
+            super.sendEvent(event)
+
+        case .leftMouseUp:
+            if isActivelyDraggingWindow {
+                NSCursor.pop()
+                isActivelyDraggingWindow = false
+                isEligibleForDrag = false
+                interactionState?.completeWindowDrag()
+                return
+            }
+            isEligibleForDrag = false
+            super.sendEvent(event)
+
+        case .rightMouseUp:
+            if contentView?.hitTest(event.locationInWindow) != nil {
+                onRequestContextMenu?(event)
+                return
+            }
+            super.sendEvent(event)
+
+        case .keyDown:
+            // Esc (keyCode 53) closes modal / unpins detail / hides panel
+            if event.keyCode == 53, let store = interactionState?.store {
+                if store.isShowingAddRevision {
+                    store.isShowingAddRevision = false
+                    return
+                } else if store.isShowingSettings {
+                    store.isShowingSettings = false
+                    return
+                } else if store.pinnedItem != nil {
+                    store.pinnedItem = nil
+                    return
+                } else {
+                    interactionState?.hideCompletelyToMenuBar()
+                    return
+                }
+            }
+            super.sendEvent(event)
+
+        default:
+            super.sendEvent(event)
+        }
+    }
+
+    private func shouldBypassWindowDrag(for view: NSView?) -> Bool {
+        var cur = view
+        while let v = cur {
+            if v is NSSlider || v is NSTextView || v is NSTextField || v is NSDatePicker {
+                return true
+            }
+            let clsName = NSStringFromClass(type(of: v))
+            if clsName.contains("Slider") || clsName.contains("TextField") || clsName.contains("TextEditor") || clsName.contains("DatePicker") {
+                return true
+            }
+            cur = v.superview
+        }
+        return false
+    }
+}
+
+// MARK: - System-Wide Global Hotkey Manager (⌘⇧D via Carbon RegisterEventHotKey, Zero TCC Prompt)
+
+@MainActor
+public final class GlobalHotKeyController {
+    private var hotKeyRef: EventHotKeyRef?
+    private var eventHandlerRef: EventHandlerRef?
+    private let onTrigger: () -> Void
+
+    private static weak var activeInstance: GlobalHotKeyController?
+
+    public init(onTrigger: @escaping () -> Void) {
+        self.onTrigger = onTrigger
+        Self.activeInstance = self
+        registerCmdShiftD()
+    }
+
+    private func registerCmdShiftD() {
+        var eventType = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+
+        let callback: EventHandlerUPP = { _, _, _ in
+            Task { @MainActor in
+                GlobalHotKeyController.activeInstance?.onTrigger()
+            }
+            return noErr
+        }
+
+        InstallEventHandler(
+            GetApplicationEventTarget(),
+            callback,
+            1,
+            &eventType,
+            nil,
+            &eventHandlerRef
+        )
+
+        let hotKeyID = EventHotKeyID(signature: OSType(0x43434647), id: 1) // 'CCFG'
+        RegisterEventHotKey(
+            UInt32(kVK_ANSI_D),
+            UInt32(cmdKey | shiftKey),
+            hotKeyID,
+            GetApplicationEventTarget(),
+            0,
+            &hotKeyRef
+        )
+    }
+}

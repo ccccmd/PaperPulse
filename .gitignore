@@ -1,0 +1,17 @@
+# Swift Package Manager & Xcode build artifacts
+.build/
+.swiftpm/
+Packages/
+xcuserdata/
+DerivedData/
+*.xcodeproj
+*.xcworkspace
+
+# Packaged app output (published via GitHub Releases / built locally via scripts/build_app.sh)
+dist/
+
+# macOS system files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
