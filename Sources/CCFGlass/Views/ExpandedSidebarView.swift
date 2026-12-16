@@ -42,29 +42,30 @@ public struct ExpandedSidebarView: View {
                         .padding(.horizontal, 14)
                         .padding(.bottom, 9)
 
-                    if store.isShowingDomainPopover {
-                        domainFilterMatrix
-                            .padding(.horizontal, 14)
-                            .padding(.bottom, 9)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-
-                    // V2 Active Sprint / 72h Crunch Cabin HUD
-                    if let sprint = store.activeSprint {
-                        activeSprintCabinHUD(sprint)
-                            .padding(.horizontal, 12)
-                            .padding(.bottom, 9)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-
                     Divider()
                         .overlay(Color.white.opacity(0.09))
 
-                    // Main Accordion Scroll List
+                    // Main Accordion Scroll List (includes Domain Matrix & Active Sprint HUD so opening both never cramps the list)
                     ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            ForEach(SidebarSection.allCases) { section in
-                                accordionSectionView(section)
+                        VStack(alignment: .leading, spacing: 6) {
+                            if store.isShowingDomainPopover {
+                                domainFilterMatrix
+                                    .padding(.horizontal, 12)
+                                    .padding(.top, 4)
+                                    .transition(.opacity.combined(with: .move(edge: .top)))
+                            }
+
+                            if let sprint = store.activeSprint {
+                                activeSprintCabinHUD(sprint)
+                                    .padding(.horizontal, 12)
+                                    .padding(.top, 2)
+                                    .transition(.opacity.combined(with: .move(edge: .top)))
+                            }
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                ForEach(SidebarSection.allCases) { section in
+                                    accordionSectionView(section)
+                                }
                             }
                         }
                         .padding(.vertical, 8)
@@ -75,8 +76,10 @@ public struct ExpandedSidebarView: View {
 
                     bottomActionStrip
                 }
+                .opacity((store.isShowingAddRevision || store.isShowingSettings) ? 0.0 : 1.0)
+                .allowsHitTesting(!(store.isShowingAddRevision || store.isShowingSettings))
 
-                // Inline Glass Overlays (Add Revision / Settings)
+                // Inline Glass Overlays (inherit clean frosted glass background directly without underlying list ghosting)
                 if store.isShowingAddRevision {
                     AddRevisionOverlayView(store: store, interactionState: interactionState)
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
@@ -85,29 +88,35 @@ public struct ExpandedSidebarView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 }
 
-                // Floating Emerald Toast Feedback
+                // Floating Emerald Toast Feedback (positioned cleanly above bottom footer bar with safe horizontal margin)
                 if let toast = store.toastMessage {
                     VStack {
                         Spacer()
                         HStack(spacing: 6) {
                             Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(GlassTheme.emerald)
                             Text(toast)
-                                .font(.system(size: 11.5, weight: .medium))
+                                .font(.system(size: 11, weight: .medium))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                                 .foregroundStyle(GlassTheme.textPrimary)
                         }
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
+                        .padding(.vertical, 6.5)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(Color.black.opacity(0.82))
+                                .fill(Color(red: 0.05, green: 0.06, blue: 0.07).opacity(0.92))
                                 .overlay(
                                     Capsule(style: .continuous)
                                         .strokeBorder(GlassTheme.emerald.opacity(0.45), lineWidth: 0.9)
                                 )
                         )
-                        .padding(.bottom, 14)
+                        .shadow(color: .black.opacity(0.28), radius: 6, x: 0, y: 3)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 50)
                     }
+                    .allowsHitTesting(false)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
@@ -159,11 +168,14 @@ public struct ExpandedSidebarView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("CCFGlass")
                         .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(GlassTheme.textPrimary)
                     Text(domainSubtitleText)
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(GlassTheme.textMuted)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 Spacer(minLength: 2)
             }
@@ -322,6 +334,8 @@ public struct ExpandedSidebarView: View {
                 } else {
                     Text("⌘F")
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(GlassTheme.textSecondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -365,6 +379,8 @@ public struct ExpandedSidebarView: View {
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 10, weight: .bold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(Color(red: 0.04, green: 0.14, blue: 0.06))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
@@ -406,6 +422,8 @@ public struct ExpandedSidebarView: View {
                 if let targetDate {
                     Text(DeadlineTimeEngine.formatSprintPrecisionCountdown(to: targetDate, from: store.now))
                         .font(.system(size: 11.5, weight: .bold, design: .rounded).monospacedDigit())
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(GlassTheme.lockAmber)
                 }
 
@@ -432,9 +450,12 @@ public struct ExpandedSidebarView: View {
                             Text("\(pdf.fileName) · \(pdf.summaryText)")
                                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
                                 .lineLimit(1)
+                                .truncationMode(.middle)
                         } else {
                             Text("绑定论文 PDF 监测页数")
                                 .font(.system(size: 10, weight: .medium))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                     }
                     .foregroundStyle(
@@ -476,6 +497,8 @@ public struct ExpandedSidebarView: View {
 
                 Text("自检 \(sprint.completedCount)/\(sprint.checklist.count)")
                     .font(.system(size: 10, weight: .semibold, design: .rounded).monospacedDigit())
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(GlassTheme.textSecondary)
             }
 
@@ -530,7 +553,7 @@ public struct ExpandedSidebarView: View {
     // MARK: - CCF Rank & Domain Quick Filter Strip
 
     private var quickFilterStrip: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             let allRanksSelected = store.preferences.enabledRanks.count == 3
             filterChip(label: "全部", isSelected: allRanksSelected, tint: GlassTheme.emerald) {
                 store.selectAllRanks()
@@ -551,23 +574,32 @@ public struct ExpandedSidebarView: View {
                 }
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
+
+            let domainCount = store.preferences.enabledDomains.count
+            let domainPillTitle: String = {
+                if domainCount == CCFDomain.allCases.count { return "全10类" }
+                if domainCount == 1, let only = store.preferences.enabledDomains.first { return "\(only.rawValue)学科" }
+                return "\(domainCount)学科"
+            }()
 
             Button {
                 withAnimation(GlassTheme.quintOutAnimation) {
                     store.isShowingDomainPopover.toggle()
                 }
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 3.5) {
                     Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text(store.preferences.enabledDomains.count == 10 ? "全10类" : "\(store.preferences.enabledDomains.count)学科")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(domainPillTitle)
                         .font(.system(size: 10.5, weight: .semibold))
+                        .lineLimit(1)
                     Image(systemName: store.isShowingDomainPopover ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 8.5, weight: .bold))
+                        .font(.system(size: 8, weight: .bold))
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(store.isShowingDomainPopover ? GlassTheme.emerald : GlassTheme.textSecondary)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 7.5)
                 .padding(.vertical, 4)
                 .background(
                     Capsule(style: .continuous)
@@ -589,8 +621,10 @@ public struct ExpandedSidebarView: View {
         Button(action: action) {
             Text(label)
                 .font(.system(size: 10.5, weight: isSelected ? .bold : .medium, design: .rounded))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(isSelected ? tint : GlassTheme.textSecondary)
-                .padding(.horizontal, 7.5)
+                .padding(.horizontal, 6.5)
                 .padding(.vertical, 4)
                 .background(
                     Capsule(style: .continuous)
@@ -606,16 +640,20 @@ public struct ExpandedSidebarView: View {
 
     private var domainFilterMatrix: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 4) {
                 Text("CCF 10 大学科方向筛选")
                     .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(GlassTheme.textPrimary)
-                Spacer()
+                Spacer(minLength: 2)
                 Button("仅看 SE 软工") {
                     store.focusOnlySoftwareEngineering()
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 10.5, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(GlassTheme.emerald)
 
                 Text("·").foregroundStyle(GlassTheme.textMuted)
@@ -625,6 +663,8 @@ public struct ExpandedSidebarView: View {
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 10.5, weight: .medium))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(GlassTheme.textSecondary)
             }
 
@@ -697,6 +737,7 @@ public struct ExpandedSidebarView: View {
 
                     Text(section.title)
                         .font(.system(size: 13, weight: isActive ? .semibold : .medium))
+                        .lineLimit(1)
                         .foregroundStyle(GlassTheme.textPrimary)
 
                     Spacer()
@@ -900,6 +941,8 @@ public struct ExpandedSidebarView: View {
                         if let yr = item.yearLabel {
                             Text("'\(yr.suffix(2))")
                                 .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .foregroundStyle(GlassTheme.textMuted)
                         }
 
@@ -916,6 +959,8 @@ public struct ExpandedSidebarView: View {
                         if hardAbsLock {
                             Text("摘要锁")
                                 .font(.system(size: 8.5, weight: .bold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .foregroundStyle(GlassTheme.lockAmber)
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 0.5)
@@ -923,6 +968,8 @@ public struct ExpandedSidebarView: View {
                         } else if item.isExtended {
                             Text("延期")
                                 .font(.system(size: 8.5, weight: .bold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .foregroundStyle(GlassTheme.emerald)
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 0.5)
@@ -950,6 +997,7 @@ public struct ExpandedSidebarView: View {
 
                         Text(DeadlineTimeEngine.formatCompactCountdown(to: target, from: store.now))
                             .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                            .lineLimit(1)
                             .foregroundStyle(
                                 hardAbsLock
                                 ? GlassTheme.lockAmber
@@ -958,6 +1006,7 @@ public struct ExpandedSidebarView: View {
                                    : (item.category == .notificationAndRebuttal ? GlassTheme.emerald : GlassTheme.textPrimary.opacity(0.90)))
                             )
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 6.5)
                     .padding(.vertical, 2.5)
                     .background(
@@ -976,6 +1025,8 @@ public struct ExpandedSidebarView: View {
                 } else {
                     Text("滚动")
                         .font(.system(size: 10, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(GlassTheme.textMuted)
                 }
             }
@@ -1084,6 +1135,8 @@ public struct ExpandedSidebarView: View {
         } label: {
             Text(title)
                 .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(active ? GlassTheme.emerald : GlassTheme.textSecondary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3.5)
@@ -1175,7 +1228,9 @@ public struct ExpandedSidebarView: View {
                         .font(.system(size: 11.5))
                     Text("偏好设置")
                         .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(GlassTheme.textSecondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -1191,7 +1246,9 @@ public struct ExpandedSidebarView: View {
                         .font(.system(size: 11))
                     Text(store.isSyncing ? "同步中..." : "刷新数据")
                         .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(store.isSyncing ? GlassTheme.emerald : GlassTheme.textSecondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)

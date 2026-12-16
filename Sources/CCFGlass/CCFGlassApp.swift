@@ -91,21 +91,27 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
     private func exportVerificationSnapshots(to directory: URL) async {
         GlassTheme.useInWindowPreviewMaterial = true
         let originalSprint = store.activeSprint
+        let originalDomains = store.preferences.enabledDomains
+        let originalRanks = store.preferences.enabledRanks
         defer {
             store.searchText = ""
+            store.isShowingDomainPopover = false
+            store.isShowingSettings = false
+            store.preferences.enabledDomains = originalDomains
+            store.preferences.enabledRanks = originalRanks
             store.activeSprint = originalSprint
             GlassTheme.useInWindowPreviewMaterial = false
         }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        // State 1: Collapsed Floating Glass Rail with V2 Ambient Micro-Telemetry Ring + Tooltip
+        // State 1: Collapsed Floating Glass Rail
         store.isExpanded = false
         store.pinnedItem = nil
         interactionState.hoveredRailKey = "ring"
-        try? await Task.sleep(nanoseconds: 220_000_000)
+        try? await Task.sleep(nanoseconds: 200_000_000)
         renderSnapshot(named: "v2_1_collapsed_ring_rail.png", in: directory)
 
-        // State 2: Expanded Sidebar with Quick Command Preview ("+ tosem r1 45d") + Active Sprint Cabin HUD + Temporal Horizon Spine
+        // State 2: Expanded Sidebar with Quick Command Preview + Active Sprint Cabin HUD
         interactionState.hoveredRailKey = nil
         store.isExpanded = true
         store.expandedSections = [.overview]
@@ -123,10 +129,10 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
         }
         store.searchText = "+ tosem r1 45d"
         interactionState.hoveredRowID = "sec-overview"
-        try? await Task.sleep(nanoseconds: 220_000_000)
+        try? await Task.sleep(nanoseconds: 200_000_000)
         renderSnapshot(named: "v2_2_sprint_and_command.png", in: directory)
 
-        // State 3: Expanded Sidebar + Floating Detail Card with Plan B Resubmission Relay Strip & 5-Year Acceptance Sparkline
+        // State 3: Expanded Sidebar + Floating Detail Card with Plan B Relay
         store.searchText = ""
         store.activeSprint = originalSprint
         store.expandedSections = [.overview, .notifications]
@@ -137,10 +143,10 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
             interactionState.hoveredRowID = "overview-\(rc.id)"
             interactionState.hoveredRowHorizonDays = 3.0
         }
-        try? await Task.sleep(nanoseconds: 220_000_000)
+        try? await Task.sleep(nanoseconds: 200_000_000)
         renderSnapshot(named: "v2_3_relay_detail_card.png", in: directory)
 
-        // State 4: Verify 1-Click Clipboard Studio Glass Share Card PNG export
+        // State 4: Clipboard Share Card
         if let shareTarget = icseRelayCandidate {
             ShareCardRenderer.copyShareCardToClipboard(
                 item: shareTarget,
@@ -151,6 +157,23 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
                 try? clipPNG.write(to: directory.appendingPathComponent("v2_4_clipboard_share_card.png"), options: .atomic)
             }
         }
+
+        // Stress Test 1: Exact reproduction of user's screenshot (1 domain selected + domain drawer open + 5-button watched+sprinting detail card!)
+        store.toastMessage = nil
+        store.preferences.enabledDomains = [.SE]
+        store.isShowingDomainPopover = true
+        if let issta = store.conferenceItems.first(where: { $0.abbr == "ISSTA" }) {
+            store.activeSprint = ActiveSprintConfig(targetWatchKey: issta.watchKey, targetDisplayTitle: "ISSTA 2027")
+            store.pinnedItem = issta
+        }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        renderSnapshot(named: "stress_1_domain_drawer_single_se.png", in: directory)
+
+        // Stress Test 2: Settings Overlay (3 edge-snap buttons + 5 reminder day pills)
+        store.isShowingDomainPopover = false
+        store.isShowingSettings = true
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        renderSnapshot(named: "stress_2_settings_overlay.png", in: directory)
     }
 
     private func renderSnapshot(named fileName: String, in directory: URL) {

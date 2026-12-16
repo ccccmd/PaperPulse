@@ -287,11 +287,14 @@ public struct CollapsedRailView: View {
                 HStack(spacing: 7) {
                     Text(info.title)
                         .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(GlassTheme.textPrimary)
                     if info.badge > 0 {
                         EmeraldCountBadge(count: info.badge, isUrgent: info.urgent)
                     }
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 6.5)
             }

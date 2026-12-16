@@ -144,10 +144,7 @@ public struct AddRevisionOverlayView: View {
             footerButtons
         }
         .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(Color(red: 0.05, green: 0.06, blue: 0.07).opacity(0.94))
-        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             interactionState.resetRevisionDraft(from: store)
             interactionState.focusWindowForTextInput()
@@ -190,6 +187,8 @@ public struct AddRevisionOverlayView: View {
         }
         .buttonStyle(.plain)
         .font(.system(size: 10, weight: .semibold))
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
         .foregroundStyle(isSelected ? GlassTheme.emerald : GlassTheme.textSecondary)
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
@@ -221,6 +220,8 @@ public struct AddRevisionOverlayView: View {
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 10.5, weight: .bold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(selected ? color : GlassTheme.textSecondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4.5)
@@ -244,6 +245,8 @@ public struct AddRevisionOverlayView: View {
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 10.5, weight: selected ? .semibold : .regular))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(selected ? GlassTheme.emerald : GlassTheme.textSecondary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4.5)
@@ -395,10 +398,7 @@ public struct SettingsOverlayView: View {
             }
         }
         .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(Color(red: 0.05, green: 0.06, blue: 0.07).opacity(0.93))
-        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var edgeSnapAndAutoHideSection: some View {
@@ -432,7 +432,7 @@ public struct SettingsOverlayView: View {
                     interactionState.tuckToDockedEdge()
                     store.isShowingSettings = false
                 } label: {
-                    edgeSnapButtonLabel(title: "立即缩回侧边", selected: false)
+                    edgeSnapButtonLabel(title: "缩回侧边", selected: false)
                 }
                 .buttonStyle(.plain)
             }
@@ -459,7 +459,9 @@ public struct SettingsOverlayView: View {
 
     private func edgeSnapButtonLabel(title: String, selected: Bool) -> some View {
         Text(title)
-            .font(.system(size: 11, weight: selected ? .bold : .medium))
+            .font(.system(size: 10.8, weight: selected ? .bold : .medium))
+            .lineLimit(1)
+            .minimumScaleFactor(0.9)
             .foregroundStyle(selected ? GlassTheme.emerald : GlassTheme.textPrimary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
@@ -545,14 +547,14 @@ public struct SettingsOverlayView: View {
 
     private var reminderSettingsSection: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("系统通知提前提醒节点")
+            Text("系统通知提前提醒天数")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(GlassTheme.textSecondary)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 ForEach([30, 14, 7, 3, 1], id: \.self) { day in
                     let on = store.preferences.reminderLeadDays.contains(day)
-                    Button("提前\(day)天") {
+                    Button("\(day)天") {
                         if on {
                             store.preferences.reminderLeadDays.removeAll { $0 == day }
                         } else {
@@ -562,9 +564,11 @@ public struct SettingsOverlayView: View {
                         Task { await store.scheduleSystemNotifications() }
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 10.5, weight: on ? .bold : .regular))
+                    .font(.system(size: 10.5, weight: on ? .bold : .medium, design: .rounded).monospacedDigit())
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(on ? GlassTheme.emerald : GlassTheme.textSecondary)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 4.5)
                     .background(
                         Capsule().fill(on ? GlassTheme.emerald.opacity(0.16) : Color.white.opacity(0.06))
@@ -584,6 +588,8 @@ public struct SettingsOverlayView: View {
                 } label: {
                     Label("发送测试通知", systemImage: "bell.badge")
                         .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(GlassTheme.emerald)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -599,6 +605,8 @@ public struct SettingsOverlayView: View {
                 } label: {
                     Label("导出关注 .ics", systemImage: "calendar")
                         .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(GlassTheme.textPrimary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)

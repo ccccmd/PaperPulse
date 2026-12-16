@@ -236,6 +236,8 @@ public struct CCFRankBadge: View {
         let color = GlassTheme.rankColor(rank)
         Text(rank.rawValue)
             .font(.system(size: 10, weight: .bold, design: .rounded))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(color)
             .padding(.horizontal, 5.5)
             .padding(.vertical, 1.5)
@@ -263,6 +265,8 @@ public struct EmeraldCountBadge: View {
         if count > 0 {
             Text("\(count)")
                 .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(isUrgent ? Color.white : Color(red: 0.04, green: 0.14, blue: 0.06))
                 .padding(.horizontal, 5.5)
                 .padding(.vertical, 1.5)

@@ -74,7 +74,7 @@ public struct FloatingDetailCardView: View {
                 }
             }
             .padding(15)
-            .frame(width: 312)
+            .frame(width: 318)
         }
         .offset(x: stage1Ready ? 0 : (interactionState.flipDetailToLeft ? 10 : -10))
         .opacity(stage1Ready ? 1.0 : 0.0)
@@ -106,6 +106,8 @@ public struct FloatingDetailCardView: View {
                 HStack(spacing: 5) {
                     Text(item.abbr + (item.yearLabel.map { " \($0)" } ?? ""))
                         .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                         .foregroundStyle(GlassTheme.textPrimary)
 
                     CCFRankBadge(rank: item.rank)
@@ -113,6 +115,8 @@ public struct FloatingDetailCardView: View {
                     if let core = item.coreRank {
                         Text("CORE \(core)")
                             .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(GlassTheme.textSecondary)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
@@ -160,15 +164,21 @@ public struct FloatingDetailCardView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text(hero.primary)
                         .font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit())
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(urgent ? GlassTheme.urgentCoral : Color.white)
                     Text(hero.unit)
                         .font(.system(size: 14.5, weight: .semibold, design: .rounded).monospacedDigit())
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(GlassTheme.textPrimary.opacity(0.90))
 
-                    Spacer()
+                    Spacer(minLength: 4)
 
                     Text(item.milestoneKind.label)
                         .font(.system(size: 10, weight: .bold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(urgent ? GlassTheme.urgentCoral : GlassTheme.emerald)
                         .padding(.horizontal, 7.5)
                         .padding(.vertical, 2.5)
@@ -180,6 +190,8 @@ public struct FloatingDetailCardView: View {
 
                 Text("北京时间 \(DeadlineTimeEngine.formatLocalDeadline(target)) · 原始 \(item.rawTimezone ?? "AoE")")
                     .font(.system(size: 10.8, weight: .medium).monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.88)
                     .foregroundStyle(GlassTheme.textSecondary)
 
                 if let place = item.place, !place.isEmpty {
@@ -196,10 +208,14 @@ public struct FloatingDetailCardView: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text("常年滚动投稿")
                         .font(.system(size: 21, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(Color.white)
                     Spacer()
                     Text(item.domain.shortName)
                         .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(GlassTheme.emerald)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
@@ -343,15 +359,19 @@ public struct FloatingDetailCardView: View {
     }
 
     private func chartHeaderRow(activePoint: AcceptanceYearPoint?) -> some View {
-        HStack {
-            Text("历年投稿量 & 录用率趋势")
+        HStack(spacing: 4) {
+            Text("历年投稿 & 录用率")
                 .font(.system(size: 10, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(GlassTheme.textSecondary)
-            Spacer()
+            Spacer(minLength: 4)
             if let activePoint {
                 let tooltip = "\(activePoint.year) · \(activePoint.ratePercentText) (\(activePoint.accepted)/\(activePoint.submitted))"
                 Text(tooltip)
-                    .font(.system(size: 9.8, weight: .bold, design: .rounded).monospacedDigit())
+                    .font(.system(size: 9.6, weight: .bold, design: .rounded).monospacedDigit())
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(Color.black.opacity(0.88))
                     .padding(.horizontal, 7.5)
                     .padding(.vertical, 2)
@@ -479,11 +499,14 @@ public struct FloatingDetailCardView: View {
                                 CCFRankBadge(rank: relay.rank)
                                 Text(relay.abbr)
                                     .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                    .lineLimit(1)
                                     .foregroundStyle(GlassTheme.textPrimary)
                                 Text(relay.gapTagText)
                                     .font(.system(size: 9.5, weight: .medium, design: .rounded).monospacedDigit())
+                                    .lineLimit(1)
                                     .foregroundStyle(GlassTheme.emerald)
                             }
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 7.5)
                             .padding(.vertical, 4)
                             .background(
@@ -629,7 +652,7 @@ public struct FloatingDetailCardView: View {
     private var actionFooter: some View {
         let isSprinting = store.activeSprint?.targetWatchKey == item.watchKey
 
-        return HStack(spacing: 5) {
+        return HStack(spacing: 4) {
             if item.category != .personalRevision {
                 let watched = store.isWatched(item)
                 actionButton(
@@ -673,7 +696,7 @@ public struct FloatingDetailCardView: View {
 
             // 1-Click Copy Studio Glass Share Card PNG to Clipboard
             actionButton(
-                title: "分享图",
+                title: "分享",
                 symbol: "camera.viewfinder",
                 highlighted: false,
                 tint: GlassTheme.emerald
@@ -734,7 +757,7 @@ public struct FloatingDetailCardView: View {
             }
             .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(highlighted ? tint : GlassTheme.textPrimary)
-            .padding(.horizontal, 7)
+            .padding(.horizontal, 6.5)
             .padding(.vertical, 5)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -837,7 +860,7 @@ public enum ShareCardRenderer {
                 pb.clearContents()
                 pb.setData(png, forType: .png)
                 HapticEngine.alignmentClick()
-                store.showToast("📸 高清分享图已复制，可直接 ⌘V 发至微信/飞书")
+                store.showToast("高清分享图已复制，可直接 ⌘V 发至微信/飞书")
             }
         }
         offscreen.orderOut(nil)
