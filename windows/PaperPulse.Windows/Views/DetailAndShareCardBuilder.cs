@@ -317,7 +317,8 @@ namespace PaperPulse.Windows.Views
                         FontSize = 14,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = GlassTheme.TextPrimaryBrush,
-                        Margin = new Thickness(0, 0, 0, 4)
+                        VerticalAlignment = VerticalAlignment.Bottom,
+                        Margin = new Thickness(0, 0, 0, 5)
                     });
                 }
                 row.Children.Add(numRow);

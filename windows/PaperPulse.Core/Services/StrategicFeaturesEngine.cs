@@ -199,7 +199,9 @@ namespace PaperPulse.Core.Services
                 .ToList();
 
             var topJournal = journalPool
-                .Where(j => j.Domain == source.Domain && j.Rank <= CCFRank.B)
+                .Where(j => j.Domain == source.Domain &&
+                            j.Rank <= CCFRank.B &&
+                            !topRelays.Any(r => string.Equals(r.Abbr, j.Abbr, StringComparison.OrdinalIgnoreCase)))
                 .OrderBy(j => j.Rank)
                 .ThenBy(j => j.Abbr, StringComparer.OrdinalIgnoreCase)
                 .FirstOrDefault();
