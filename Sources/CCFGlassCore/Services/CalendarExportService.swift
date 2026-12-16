@@ -4,6 +4,7 @@ import EventKit
 public enum CalendarExportError: LocalizedError {
     case missingDeadlineDate
     case permissionDenied
+    case noWritableCalendar
 
     public var errorDescription: String? {
         switch self {
@@ -11,13 +12,15 @@ public enum CalendarExportError: LocalizedError {
             return "该常年滚动期刊暂无固定截止时间，请先添加具体特刊或返修节点"
         case .permissionDenied:
             return "未授予日历写入权限，请在系统设置 > 隐私与安全性 > 日历中开启权限，或使用 .ics 文件导出"
+        case .noWritableCalendar:
+            return "未检测到可写入的默认 macOS 日历账户，已自动切换为 .ics 文件导出"
         }
     }
 }
 
 public enum CalendarExportService {
 
-    /// 生成符合 RFC 5545 规范的 .ics 日历内容（含提前 7天 / 1天 / 3小时 三重提醒）
+    /// 生成严格符合 RFC 5545 规范（含 75 字节 UTF-8 安全折行与 UID 去重）的 .ics 日历内容
     public static func generateICS(for items: [TrackedDisplayItem], generatedAt: Date = Date()) -> String {
         let utcFormatter = DateFormatter()
         utcFormatter.calendar = Calendar(identifier: .gregorian)
@@ -35,20 +38,23 @@ public enum CalendarExportService {
             "X-WR-CALNAME:CCF 学术截稿与放榜日历"
         ]
 
+        var seenIDs = Set<String>()
         for item in items {
-            guard let targetDate = item.targetDate else { continue }
-            let startDate = targetDate.addingTimeInterval(-3600) // 截止前 1 小时时段标记
+            guard seenIDs.insert(item.id).inserted,
+                  let targetDate = item.targetDate else { continue }
+            let startDate = targetDate.addingTimeInterval(-3600)
             let dtStart = utcFormatter.string(from: startDate)
             let dtEnd = utcFormatter.string(from: targetDate)
 
             let yearSuffix = item.yearLabel.map { " \($0)" } ?? ""
             let summary = escapeICS("[\(item.rank.badgeText)] \(item.abbr)\(yearSuffix) · \(item.milestoneKind.label)")
+            let tzLabel = DeadlineTimeEngine.localTimeZoneLabel(for: targetDate)
 
             var descParts: [String] = [
                 "名称：\(item.fullName)",
                 "领域：\(item.domain.fullName) (\(item.rank.badgeText))",
                 "节点：\(item.milestoneKind.label)",
-                "本地截止时间：\(DeadlineTimeEngine.formatLocalDeadline(targetDate))",
+                "\(tzLabel)：\(DeadlineTimeEngine.formatLocalDeadline(targetDate))",
                 "原始时区：\(item.rawTimezone ?? "AoE")"
             ]
             if let comment = item.roundComment, !comment.isEmpty {
@@ -84,10 +90,36 @@ public enum CalendarExportService {
         }
 
         lines.append("END:VCALENDAR")
-        return lines.joined(separator: "\r\n") + "\r\n"
+        return lines.map(foldICSLine).joined(separator: "\r\n") + "\r\n"
     }
 
-    /// 原生写入 macOS Apple Calendar
+    /// 按 RFC 5545 Section 3.1 对超过 75 UTF-8 字节的属性行在完整字符边界处折行（避免切断中文多字节字符）
+    public static func foldICSLine(_ line: String) -> String {
+        guard line.utf8.count > 75 else { return line }
+        var segments: [String] = []
+        var current = ""
+        var currentBytes = 0
+        var maxOctets = 75 // Subsequent folded lines start with 1 space byte, leaving 74 content octets
+
+        for ch in line {
+            let chBytes = String(ch).utf8.count
+            if currentBytes + chBytes > maxOctets && !current.isEmpty {
+                segments.append(current)
+                current = String(ch)
+                currentBytes = chBytes
+                maxOctets = 74
+            } else {
+                current.append(ch)
+                currentBytes += chBytes
+            }
+        }
+        if !current.isEmpty {
+            segments.append(current)
+        }
+        return segments.joined(separator: "\r\n ")
+    }
+
+    /// 原生写入 macOS Apple Calendar（自动检测默认可写日历并对同标题同时间事件幂等去重）
     public static func syncToAppleCalendar(item: TrackedDisplayItem) async throws -> String {
         guard let targetDate = item.targetDate else {
             throw CalendarExportError.missingDeadlineDate
@@ -102,13 +134,27 @@ public enum CalendarExportService {
         guard granted else {
             throw CalendarExportError.permissionDenied
         }
+        guard let calendar = store.defaultCalendarForNewEvents else {
+            throw CalendarExportError.noWritableCalendar
+        }
 
-        let event = EKEvent(eventStore: store)
         let yearSuffix = item.yearLabel.map { " \($0)" } ?? ""
-        event.title = "[\(item.rank.badgeText)] \(item.abbr)\(yearSuffix) · \(item.milestoneKind.label)"
-        event.startDate = targetDate.addingTimeInterval(-3600)
+        let expectedTitle = "[\(item.rank.badgeText)] \(item.abbr)\(yearSuffix) · \(item.milestoneKind.label)"
+        let startDate = targetDate.addingTimeInterval(-3600)
+
+        // Check existing event in Full-Access mode if readable to prevent duplicates
+        let predicate = store.predicateForEvents(
+            withStart: startDate.addingTimeInterval(-60),
+            end: targetDate.addingTimeInterval(60),
+            calendars: [calendar]
+        )
+        let existing = store.events(matching: predicate).first { $0.title == expectedTitle }
+
+        let event = existing ?? EKEvent(eventStore: store)
+        event.title = expectedTitle
+        event.startDate = startDate
         event.endDate = targetDate
-        event.calendar = store.defaultCalendarForNewEvents
+        event.calendar = calendar
         if let place = item.place, !place.isEmpty {
             event.location = place
         }
@@ -116,12 +162,16 @@ public enum CalendarExportService {
             event.url = url
         }
         event.notes = "\(item.fullName)\n领域：\(item.domain.fullName)\n时区：\(item.rawTimezone ?? "AoE")"
-        event.addAlarm(EKAlarm(relativeOffset: -7 * 86400))
-        event.addAlarm(EKAlarm(relativeOffset: -1 * 86400))
-        event.addAlarm(EKAlarm(relativeOffset: -3 * 3600))
+        event.alarms = [
+            EKAlarm(relativeOffset: -7 * 86400),
+            EKAlarm(relativeOffset: -1 * 86400),
+            EKAlarm(relativeOffset: -3 * 3600)
+        ]
 
         try store.save(event, span: .thisEvent)
-        return "已同步至 macOS 日历：\(item.abbr)\(yearSuffix)"
+        return existing != nil
+            ? "已更新 macOS 日历提醒：\(item.abbr)\(yearSuffix)"
+            : "已同步至 macOS 日历：\(item.abbr)\(yearSuffix)"
     }
 
     private static func escapeICS(_ raw: String) -> String {

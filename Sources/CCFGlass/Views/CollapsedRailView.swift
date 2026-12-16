@@ -48,7 +48,8 @@ public struct CollapsedRailView: View {
                             withAnimation(GlassTheme.quintOutAnimation) {
                                 store.isExpanded = true
                             }
-                            interactionState.focusWindowForTextInput()
+                            interactionState.ensureExpandedIslandWithinScreenBounds()
+                            interactionState.focusWindowForTextInput(requestSearchBarFocus: true)
                         }
 
                         // 5 Core Sections
@@ -68,6 +69,7 @@ public struct CollapsedRailView: View {
                                 withAnimation(GlassTheme.quintOutAnimation) {
                                     store.isExpanded = true
                                 }
+                                interactionState.ensureExpandedIslandWithinScreenBounds()
                             }
                         }
 
@@ -107,6 +109,7 @@ public struct CollapsedRailView: View {
                             withAnimation(GlassTheme.quintOutAnimation) {
                                 store.isExpanded = true
                             }
+                            interactionState.ensureExpandedIslandWithinScreenBounds()
                         }
                         .padding(.bottom, 12)
                     }
@@ -128,6 +131,7 @@ public struct CollapsedRailView: View {
                     withAnimation(GlassTheme.quintOutAnimation) {
                         store.isExpanded = true
                     }
+                    interactionState.ensureExpandedIslandWithinScreenBounds()
                 } label: {
                     ZStack {
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -167,6 +171,7 @@ public struct CollapsedRailView: View {
                 withAnimation(GlassTheme.quintOutAnimation) {
                     store.isExpanded = true
                 }
+                interactionState.ensureExpandedIslandWithinScreenBounds()
             } label: {
                 VStack(spacing: 2.5) {
                     ZStack {
@@ -265,6 +270,7 @@ public struct CollapsedRailView: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(tooltipInfo(for: key)?.title ?? key)
         .onHover { inside in
             withAnimation(.easeOut(duration: 0.16)) {
                 if inside {
@@ -322,7 +328,7 @@ public struct CollapsedRailView: View {
             }
             return nil
         case "search":
-            return ("搜索或输入 + tosem r1 45d 速记 (⌘F)", 0, false, 94)
+            return ("搜索或输入 + tpami r1 45d 速记 (⌘F)", 0, false, 94)
         case SidebarSection.overview.rawValue:
             return ("近期紧急 & 我的关注", store.overviewItems.count, store.urgentBadgeCount > 0, 138)
         case SidebarSection.notifications.rawValue:

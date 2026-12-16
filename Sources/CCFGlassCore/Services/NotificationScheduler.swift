@@ -6,7 +6,7 @@ public final class NotificationScheduler: Sendable {
 
     public init() {}
 
-    /// 判断当前是否运行在具有合法 CFBundleIdentifier 的 .app 包内（避免 swift test 命令行下调用崩溃）
+    /// 判断当前是否运行在具有合法 CFBundleIdentifier 的 .app 包内（避免命令行测试调用崩溃）
     public var isAppBundleAvailable: Bool {
         Bundle.main.bundleIdentifier != nil && Bundle.main.bundlePath.hasSuffix(".app")
     }
@@ -21,7 +21,7 @@ public final class NotificationScheduler: Sendable {
         }
     }
 
-    /// 重新编排已关注会议、特刊以及个人在投返修的多级系统提醒
+    /// 重新编排已关注会议、特刊以及个人在投返修的多级系统提醒（自动按 item.id 去重，并动态适配本地时区名称）
     public func rescheduleReminders(
         items: [TrackedDisplayItem],
         leadDays: [Int],
@@ -34,21 +34,24 @@ public final class NotificationScheduler: Sendable {
         let center = UNUserNotificationCenter.current()
         center.removeAllPendingNotificationRequests()
 
+        var seenIDs = Set<String>()
+        let uniqueUpcoming = items.filter { item in
+            guard let target = item.targetDate, target > now else { return false }
+            return seenIDs.insert(item.id).inserted
+        }
+        .sorted { ($0.targetDate ?? .distantFuture) < ($1.targetDate ?? .distantFuture) }
+
         var scheduledCount = 0
-        let sorted = items
-            .filter { ($0.targetDate ?? .distantPast) > now }
-            .sorted { ($0.targetDate ?? .distantFuture) < ($1.targetDate ?? .distantFuture) }
-
-        for item in sorted {
+        for item in uniqueUpcoming {
             guard let target = item.targetDate else { continue }
-            guard scheduledCount < 56 else { break } // Stay well below macOS 64 pending local notifications limit
+            guard scheduledCount < 56 else { break }
 
-            // Custom thresholds + final 3-hour urgent alert
             var offsetsInHours = leadDays.map { $0 * 24 }
             if !offsetsInHours.contains(3) {
                 offsetsInHours.append(3)
             }
 
+            let tzLabel = DeadlineTimeEngine.localTimeZoneLabel(for: target)
             for hoursBefore in offsetsInHours {
                 let fireDate = target.addingTimeInterval(-Double(hoursBefore) * 3600.0)
                 guard fireDate > now.addingTimeInterval(30) else { continue }
@@ -57,10 +60,10 @@ public final class NotificationScheduler: Sendable {
                 let yearSuffix = item.yearLabel.map { " \($0)" } ?? ""
                 content.title = "[\(item.rank.badgeText)] \(item.abbr)\(yearSuffix) · \(item.milestoneKind.label)"
                 let leadDesc = hoursBefore >= 24 ? "\(hoursBefore / 24) 天" : "\(hoursBefore) 小时"
-                content.body = "距离\(item.milestoneKind.label)仅剩 \(leadDesc)（北京时间 \(DeadlineTimeEngine.formatLocalDeadline(target))）"
+                content.body = "距离\(item.milestoneKind.label)仅剩 \(leadDesc)（\(tzLabel) \(DeadlineTimeEngine.formatLocalDeadline(target))）"
                 content.sound = .default
 
-                let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)
+                let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: fireDate)
                 let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
                 let reqID = "ccfglass-\(item.id)-\(hoursBefore)h"
                 let req = UNNotificationRequest(identifier: reqID, content: content, trigger: trigger)

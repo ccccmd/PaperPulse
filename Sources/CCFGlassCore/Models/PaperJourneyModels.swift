@@ -122,8 +122,8 @@ public struct SubmissionJourneyEvent: Codable, Identifiable, Equatable, Sendable
 /// 一项具体的个人科研工作 / 论文项目（可跨越多个目标会议与期刊流转）
 public struct ResearchWorkProject: Codable, Identifiable, Equatable, Sendable {
     public var id: String
-    public var title: String             // 例如 "LLM4FL: 基于大模型的缺陷定位"
-    public var currentVenueAbbr: String  // 当前在投或拟投刊物，例如 "TOSEM"
+    public var title: String             // 例如 "GraphRAG: 面向知识密集推理的检索增强"
+    public var currentVenueAbbr: String  // 当前在投或拟投刊物，例如 "TPAMI"
     public var domain: CCFDomain
     public var currentRank: CCFRank
     public var nextDeadline: Date?       // 当前活跃待办截止时间（如返修截止日 / 拟投截稿日；审稿等待期可为空）
@@ -135,7 +135,7 @@ public struct ResearchWorkProject: Codable, Identifiable, Equatable, Sendable {
         id: String = UUID().uuidString,
         title: String,
         currentVenueAbbr: String,
-        domain: CCFDomain = .SE,
+        domain: CCFDomain = .MX,
         currentRank: CCFRank = .A,
         nextDeadline: Date? = nil,
         createdAt: Date = Date(),
@@ -171,7 +171,7 @@ public struct ResearchWorkProject: Codable, Identifiable, Equatable, Sendable {
         events.contains { $0.kind == .accepted || $0.kind == .cameraReady }
     }
 
-    /// 经历过的不同刊物轨迹（例如 ["ICSE", "TOSEM"]）
+    /// 经历过的不同刊物轨迹（例如 ["NeurIPS", "TPAMI"]）
     public var venueTrail: [String] {
         var trail: [String] = []
         for ev in chronologicalEvents {

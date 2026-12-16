@@ -27,7 +27,7 @@ public struct FloatingDetailCardView: View {
     private var chartTrim: CGFloat { isStaticShareRender ? 1.0 : interactionState.detailStage3ChartTrim }
 
     public var body: some View {
-        let isSprinting = store.activeSprint?.targetWatchKey == item.watchKey
+        let isSprinting = store.isSprinting(item)
 
         GlassIslandContainer(
             cornerRadius: 18,
@@ -144,7 +144,7 @@ public struct FloatingDetailCardView: View {
                     }
                 }
 
-                let maskPersonal = !isStaticShareRender && store.isPrivacyMaskActive && item.category == .personalRevision
+                let maskPersonal = store.isPrivacyMaskActive && item.category == .personalRevision
                 Text(maskPersonal ? "🔒 在投稿件（组会隐私保护开启中）" : item.fullName)
                     .font(.system(size: 10.8, weight: .regular))
                     .foregroundStyle(GlassTheme.textSecondary)
@@ -216,11 +216,21 @@ public struct FloatingDetailCardView: View {
                         .minimumScaleFactor(0.88)
                         .foregroundStyle(GlassTheme.textSecondary)
                 } else {
-                    Text("北京时间 \(DeadlineTimeEngine.formatLocalDeadline(target)) · 原始 \(item.rawTimezone ?? "AoE")")
+                    let tzLabel = DeadlineTimeEngine.localTimeZoneLabel(for: target)
+                    Text("\(tzLabel) \(DeadlineTimeEngine.formatLocalDeadline(target)) · 原始 \(item.rawTimezone ?? "AoE")")
                         .font(.system(size: 10.8, weight: .medium).monospacedDigit())
                         .lineLimit(1)
                         .minimumScaleFactor(0.88)
                         .foregroundStyle(GlassTheme.textSecondary)
+
+                    if let round = item.roundComment, !round.isEmpty,
+                       item.category == .conferenceSubmission || item.category == .notificationAndRebuttal {
+                        Text("轮次说明：\(round)")
+                            .font(.system(size: 10.0, weight: .regular))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .foregroundStyle(GlassTheme.emerald.opacity(0.88))
+                    }
                 }
 
                 if let place = item.place, !place.isEmpty {
@@ -659,7 +669,7 @@ public struct FloatingDetailCardView: View {
     // MARK: - Research Work Multi-Stage Submission Journey Timeline
 
     private func workJourneyTimelineBlock(_ work: ResearchWorkProject) -> some View {
-        let maskPersonal = !isStaticShareRender && store.isPrivacyMaskActive
+        let maskPersonal = store.isPrivacyMaskActive
         let events = work.chronologicalEvents
 
         return VStack(alignment: .leading, spacing: 8) {
@@ -730,17 +740,18 @@ public struct FloatingDetailCardView: View {
 
                     Button {
                         HapticEngine.alignmentClick()
+                        let wasArchived = work.isArchived
                         store.toggleWorkArchived(work.id)
-                        store.showToast("已归档《\(work.title)》")
+                        store.showToast(wasArchived ? "已恢复《\(work.title)》至在研列表" : "已归档《\(work.title)》")
                     } label: {
-                        Text("归档完结")
+                        Text(work.isArchived ? "恢复在研" : "归档完结")
                             .font(.system(size: 10.5, weight: .medium))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
-                            .foregroundStyle(GlassTheme.textSecondary)
+                            .foregroundStyle(work.isArchived ? GlassTheme.emerald : GlassTheme.textSecondary)
                             .padding(.horizontal, 8.5)
                             .padding(.vertical, 5.5)
-                            .background(Capsule().fill(Color.white.opacity(0.07)))
+                            .background(Capsule().fill(work.isArchived ? GlassTheme.emerald.opacity(0.14) : Color.white.opacity(0.07)))
                     }
                     .buttonStyle(.plain)
 
@@ -896,7 +907,7 @@ public struct FloatingDetailCardView: View {
 
     private func revisionDetailsBlock(_ rev: CustomRevisionTask) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !rev.notes.isEmpty && !(store.isPrivacyMaskActive && !isStaticShareRender) {
+            if !rev.notes.isEmpty && !store.isPrivacyMaskActive {
                 Text(rev.notes)
                     .font(.system(size: 10.8))
                     .foregroundStyle(GlassTheme.textSecondary)
@@ -939,7 +950,7 @@ public struct FloatingDetailCardView: View {
     // MARK: - Action Footer (with Sprint Toggle & 1-Click Clipboard Glass Share Card)
 
     private var actionFooter: some View {
-        let isSprinting = store.activeSprint?.targetWatchKey == item.watchKey
+        let isSprinting = store.isSprinting(item)
 
         return HStack(spacing: 4) {
             if item.category != .personalRevision {
@@ -1091,10 +1102,6 @@ public enum ShareCardRenderer {
         store: CCFDataStore,
         interactionState: PanelInteractionState
     ) {
-        let prevPreviewFlag = GlassTheme.useInWindowPreviewMaterial
-        GlassTheme.useInWindowPreviewMaterial = true
-        defer { GlassTheme.useInWindowPreviewMaterial = prevPreviewFlag }
-
         let shareScene = ZStack {
             LinearGradient(
                 colors: [
@@ -1125,6 +1132,7 @@ public enum ShareCardRenderer {
         }
         .fixedSize()
         .environment(\.colorScheme, .dark)
+        .environment(\.useInWindowGlassPreview, true)
 
         let host = NSHostingView(rootView: shareScene)
         let fitting = host.fittingSize

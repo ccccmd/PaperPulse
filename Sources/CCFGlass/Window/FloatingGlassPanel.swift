@@ -18,6 +18,10 @@ public final class PanelInteractionState: ObservableObject {
     @Published public var previewSnapSide: EdgeDockSide = .none
     @Published public var isEdgeTucked: Bool = false
     @Published public var edgePeekAnticipation: Bool = false
+    @Published public var isHoveringEdgeHandle: Bool = false
+    @Published public var requestSearchFocusToken: Int = 0
+    public var disableWindowStatePersistence: Bool = false
+    public var disableDetailAnimationForSnapshots: Bool = false
 
     // 3-Stage Staggered Detail Card Choreography State
     @Published public var activeChoreographedItemID: String?
@@ -32,7 +36,7 @@ public final class PanelInteractionState: ObservableObject {
     @Published public var hoveredChartYear: Int?
     @Published public var isCursorInsideDetailCard: Bool = false
 
-    // Add / Update Research Work & Submission Journey Form Draft State
+    // Add / Update Research Work & Submission Journey Form Draft State (100% Domain-Neutral Defaults)
     @Published public var draftWorkMode: Int = 0 // 0: 新建科研工作, 1: 已有工作记录新进展/转投
     @Published public var draftSelectedWorkID: String = ""
     @Published public var draftEventKind: SubmissionEventKind = .drafting
@@ -40,9 +44,9 @@ public final class PanelInteractionState: ObservableObject {
     @Published public var draftHasNextDeadline: Bool = true
     @Published public var draftManuscriptID: String = ""
     @Published public var draftReviewScores: String = ""
-    @Published public var draftVenueAbbr: String = "TOSEM"
+    @Published public var draftVenueAbbr: String = ""
     @Published public var draftPaperTitle: String = ""
-    @Published public var draftDomain: CCFDomain = .SE
+    @Published public var draftDomain: CCFDomain = .DS
     @Published public var draftRank: CCFRank = .A
     @Published public var draftStageLabel: String = "Major Revision (R1)"
     @Published public var draftDeadlineDate: Date = Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date()
@@ -57,6 +61,11 @@ public final class PanelInteractionState: ObservableObject {
 
     public init() {
         startAutoHideMonitor()
+    }
+
+    public func invalidateTimers() {
+        autoHideTimer?.invalidate()
+        autoHideTimer = nil
     }
 
     public var currentMainIslandWidth: CGFloat {
@@ -116,9 +125,36 @@ public final class PanelInteractionState: ObservableObject {
         }
     }
 
-    public func focusWindowForTextInput() {
+    public func focusWindowForTextInput(requestSearchBarFocus: Bool = false) {
         NSApp.activate(ignoringOtherApps: true)
         panel?.makeKeyAndOrderFront(nil)
+        if requestSearchBarFocus {
+            requestSearchFocusToken &+= 1
+        }
+    }
+
+    /// 当从 58pt 窄胶囊展开为 332pt 完整侧栏时，校验并修正屏幕左右边界，防止在右侧边缘展开时溢出屏幕外
+    public func ensureExpandedIslandWithinScreenBounds() {
+        guard let panel, let screen = activeScreen() else { return }
+        if let side = store?.preferences.edgeDockSide, side != .none {
+            snapToEdge(side, animated: true, showFeedback: false)
+            return
+        }
+        let vis = screen.visibleFrame
+        var origin = panel.frame.origin
+        let range = mainIslandScreenRangeX(forWindowMinX: origin.x)
+        if range.maxX > vis.maxX - Self.dockedEdgeGap {
+            origin.x -= (range.maxX - (vis.maxX - Self.dockedEdgeGap))
+            if origin.x + Self.canvasWidth * 0.5 > vis.midX {
+                flipDetailToLeft = true
+            }
+            panel.setFrameOrigin(origin)
+            saveWindowState(origin: origin)
+        } else if range.minX < vis.minX + Self.dockedEdgeGap {
+            origin.x += ((vis.minX + Self.dockedEdgeGap) - range.minX)
+            panel.setFrameOrigin(origin)
+            saveWindowState(origin: origin)
+        }
     }
 
     // MARK: - Exact Screen Geometry of Visible Main Glass Island
@@ -141,6 +177,9 @@ public final class PanelInteractionState: ObservableObject {
             if let match = NSScreen.screens.first(where: { $0.frame.contains(center) }) {
                 return match
             }
+            if let overlap = NSScreen.screens.first(where: { $0.frame.intersects(f) }) {
+                return overlap
+            }
         }
         return panel?.screen ?? NSScreen.main ?? NSScreen.screens.first
     }
@@ -160,10 +199,8 @@ public final class PanelInteractionState: ObservableObject {
 
         if let screen = activeScreen(for: NSRect(origin: winOrigin, size: FloatingGlassPanel.canvasSize)) {
             let vis = screen.visibleFrame
-            // Clamp Y comfortably inside screen
             winOrigin.y = min(max(vis.minY - Self.canvasHeight + 140, winOrigin.y), vis.maxY - 80)
 
-            // Hysteresis flip across screen horizontal center without any visual pixel jump
             let midX = vis.midX
             let desiredFlip: Bool
             if islandCenterX > midX + 36 {
@@ -177,18 +214,15 @@ public final class PanelInteractionState: ObservableObject {
             if desiredFlip != flipDetailToLeft {
                 let shift = Self.canvasWidth - 2 * Self.horizontalPad - w
                 if desiredFlip {
-                    // false -> true: island inside window moves right by +shift, so move window left by -shift
                     winOrigin.x -= shift
                     anchorOrigin.x -= shift
                 } else {
-                    // true -> false: island inside window moves left by -shift, so move window right by +shift
                     winOrigin.x += shift
                     anchorOrigin.x += shift
                 }
                 flipDetailToLeft = desiredFlip
             }
 
-            // Magnetic edge attraction & glow indicator when within magneticSnapZone (46pt)
             let updatedRange = mainIslandScreenRangeX(forWindowMinX: winOrigin.x)
             let distLeft = updatedRange.minX - vis.minX
             let distRight = vis.maxX - updatedRange.maxX
@@ -291,6 +325,7 @@ public final class PanelInteractionState: ObservableObject {
 
     public func tuckToDockedEdge(side explicitSide: EdgeDockSide? = nil) {
         guard let panel, let screen = activeScreen() else { return }
+        panel.resetDragStateIfNeeded()
         let side = explicitSide ?? store?.preferences.edgeDockSide ?? .left
         guard side != .none else {
             snapToNearestEdgeAndTuck()
@@ -308,6 +343,7 @@ public final class PanelInteractionState: ObservableObject {
             : (vis.maxX - Self.canvasWidth)
         let clampedY = min(max(vis.minY + 20, panel.frame.origin.y), vis.maxY - Self.canvasHeight - 10)
         lastTuckTimestamp = Date()
+        isHoveringEdgeHandle = false
 
         withAnimation(GlassTheme.quintOutAnimation) {
             isEdgeTucked = true
@@ -329,6 +365,7 @@ public final class PanelInteractionState: ObservableObject {
         let side = store?.preferences.edgeDockSide ?? (flipDetailToLeft ? .right : .left)
         cursorOutsideTicks = 0
         edgePeekAnticipation = false
+        isHoveringEdgeHandle = false
         HapticEngine.alignmentClick()
         withAnimation(GlassTheme.quintOutAnimation) {
             isEdgeTucked = false
@@ -339,6 +376,7 @@ public final class PanelInteractionState: ObservableObject {
     // MARK: - Complete Hide & Summon
 
     public func hideCompletelyToMenuBar() {
+        panel?.resetDragStateIfNeeded()
         store?.pinnedItem = nil
         store?.hoveredItem = nil
         panel?.orderOut(nil)
@@ -373,7 +411,7 @@ public final class PanelInteractionState: ObservableObject {
             return
         }
         flipDetailToLeft = UserDefaults.standard.bool(forKey: "ccfglass.win.flipLeft")
-        if let screen = activeScreen() {
+        if let screen = activeScreen(for: panel.frame) {
             let range = mainIslandScreenRangeX(forWindowMinX: panel.frame.minX)
             if range.maxX > screen.visibleFrame.maxX + 20 || range.minX < screen.visibleFrame.minX - 20 {
                 snapToEdge(.left, animated: false, showFeedback: false)
@@ -383,6 +421,7 @@ public final class PanelInteractionState: ObservableObject {
     }
 
     public func saveWindowState(origin: NSPoint) {
+        guard !disableWindowStatePersistence else { return }
         UserDefaults.standard.set(Double(origin.x), forKey: "ccfglass.win.x")
         UserDefaults.standard.set(Double(origin.y), forKey: "ccfglass.win.y")
         UserDefaults.standard.set(flipDetailToLeft, forKey: "ccfglass.win.flipLeft")
@@ -392,7 +431,7 @@ public final class PanelInteractionState: ObservableObject {
     // MARK: - 3-Stage Staggered Detail Card Settle Choreography
 
     public func triggerDetailChoreography(for itemID: String) {
-        if GlassTheme.useInWindowPreviewMaterial {
+        if disableDetailAnimationForSnapshots || GlassTheme.useInWindowPreviewMaterial {
             activeChoreographedItemID = itemID
             detailStage1CardSettled = true
             detailStage2HeroUnblurred = true
@@ -403,17 +442,14 @@ public final class PanelInteractionState: ObservableObject {
         activeChoreographedItemID = itemID
         hoveredChartYear = nil
 
-        // Reset before 3-beat reveal
         detailStage1CardSettled = false
         detailStage2HeroUnblurred = false
         detailStage3ChartTrim = 0.0
 
-        // T+0ms: Glass container glides 8pt into place (ease-out-quint)
         withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.26)) {
             detailStage1CardSettled = true
         }
 
-        // T+45ms: Hero countdown numeral condenses from soft blur to sharp crispness
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 45_000_000)
             guard let self, self.activeChoreographedItemID == itemID else { return }
@@ -422,7 +458,6 @@ public final class PanelInteractionState: ObservableObject {
             }
         }
 
-        // T+85ms: 5-year submission bars rise & glowing emerald trend curve draws left-to-right
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 85_000_000)
             guard let self, self.activeChoreographedItemID == itemID else { return }
@@ -443,16 +478,14 @@ public final class PanelInteractionState: ObservableObject {
     }
 
     private func evaluateAutoHideTick() {
-        // Sync projector / screen-mirroring detection for group-meeting privacy shield
         let mirrored = CGDisplayIsInMirrorSet(CGMainDisplayID()) != 0
         store?.updateScreenMirroringState(mirrored)
 
-        guard let panel, let store, panel.isVisible else {
+        guard let panel, let store, panel.isVisible, NSApp.modalWindow == nil else {
             cursorOutsideTicks = 0
             return
         }
 
-        // Edge Peek Anticipation when tucked: subtly peek +5pt when mouse comes within 42pt of docked bezel
         if isEdgeTucked {
             if let screen = activeScreen() {
                 let mouse = NSEvent.mouseLocation
@@ -482,7 +515,6 @@ public final class PanelInteractionState: ObservableObject {
             return
         }
 
-        // Do not auto-hide while typing in search field
         if panel.firstResponder is NSTextView {
             cursorOutsideTicks = 0
             return
@@ -510,7 +542,7 @@ public final class PanelInteractionState: ObservableObject {
     }
 }
 
-/// 透明区域完全穿透鼠标点击的 HostingView，仅在可见毛玻璃卡片矩形内响应点击/悬停
+/// 透明区域完全穿透鼠标点击的 HostingView，仅在可见毛玻璃卡片及外延按钮矩形内响应点击/悬停
 public final class PassthroughHostingView<Content: View>: NSHostingView<Content> {
     public weak var interactionState: PanelInteractionState?
 
@@ -532,14 +564,15 @@ public final class PassthroughHostingView<Content: View>: NSHostingView<Content>
                 : CGRect(x: 0, y: 0, width: 360, height: bounds.height)
             return fallbackRect.contains(localPoint) ? super.hitTest(point) : nil
         }
+        // Use 12pt horizontal cushion so protruding CollapsedRailView expand nub (+8pt) is always clickable
         let hitInsideIsland = state.interactiveRects.contains { rect in
-            rect.insetBy(dx: -6, dy: -6).contains(localPoint)
+            rect.insetBy(dx: -12, dy: -10).contains(localPoint)
         }
         return hitInsideIsland ? super.hitTest(point) : nil
     }
 }
 
-/// 支持全区域拖拽、左右边缘磁吸、右键快捷菜单与 Esc 快速隐藏的透明悬浮 NSPanel
+/// 支持全区域拖拽、左右边缘磁吸、右键快捷菜单、多显示器坐标保护与 Esc 逐级关闭的透明悬浮 NSPanel
 public final class FloatingGlassPanel: NSPanel {
     public static let canvasSize = NSSize(
         width: PanelInteractionState.canvasWidth,
@@ -555,19 +588,21 @@ public final class FloatingGlassPanel: NSPanel {
     private var windowOriginAtMouseDown: NSPoint = .zero
 
     public init() {
-        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let primaryFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let defaultOrigin: NSPoint
         if UserDefaults.standard.bool(forKey: "ccfglass.win.hasSavedOrigin") {
             let sx = UserDefaults.standard.double(forKey: "ccfglass.win.x")
             let sy = UserDefaults.standard.double(forKey: "ccfglass.win.y")
+            let candidateRect = NSRect(origin: NSPoint(x: sx, y: sy), size: Self.canvasSize)
+            let matchedScreen = NSScreen.screens.first(where: { $0.frame.intersects(candidateRect) })?.visibleFrame ?? primaryFrame
             defaultOrigin = NSPoint(
                 x: sx,
-                y: min(max(screenFrame.minY - 100, sy), screenFrame.maxY - 100)
+                y: min(max(matchedScreen.minY - Self.canvasSize.height + 120, sy), matchedScreen.maxY - 80)
             )
         } else {
             defaultOrigin = NSPoint(
-                x: screenFrame.minX + 18,
-                y: screenFrame.maxY - Self.canvasSize.height - 20
+                x: primaryFrame.minX + 18,
+                y: primaryFrame.maxY - Self.canvasSize.height - 20
             )
         }
 
@@ -593,6 +628,19 @@ public final class FloatingGlassPanel: NSPanel {
     public override var canBecomeKey: Bool { true }
     public override var canBecomeMain: Bool { false }
 
+    public func resetDragStateIfNeeded() {
+        if isActivelyDraggingWindow {
+            NSCursor.pop()
+            isActivelyDraggingWindow = false
+        }
+        isEligibleForDrag = false
+    }
+
+    public override func orderOut(_ sender: Any?) {
+        resetDragStateIfNeeded()
+        super.orderOut(sender)
+    }
+
     public func applyPinMode(_ mode: WindowPinMode) {
         switch mode {
         case .alwaysOnTop:
@@ -610,7 +658,7 @@ public final class FloatingGlassPanel: NSPanel {
         }
     }
 
-    // MARK: - Unified AppKit Event Interceptor (Full-Panel Drag + Right-Click Menu + Esc Hide)
+    // MARK: - Unified AppKit Event Interceptor (Full-Panel Drag + Text Focus + Right-Click Menu + Esc Hierarchy)
 
     public override func sendEvent(_ event: NSEvent) {
         switch event.type {
@@ -620,6 +668,10 @@ public final class FloatingGlassPanel: NSPanel {
                 return
             }
             let hitView = contentView?.hitTest(event.locationInWindow)
+            if isTextEditableControl(hitView) {
+                // Ensure nonactivating NSPanel promotes to key window so native TextField double-click & cursor positioning work seamlessly
+                interactionState?.focusWindowForTextInput()
+            }
             if shouldBypassWindowDrag(for: hitView) {
                 isEligibleForDrag = false
             } else {
@@ -642,7 +694,6 @@ public final class FloatingGlassPanel: NSPanel {
             if !isActivelyDraggingWindow && hypot(dx, dy) >= 4.0 {
                 isActivelyDraggingWindow = true
                 NSCursor.closedHand.push()
-                // Release any pressed SwiftUI button state cleanly outside active bounds
                 if let cancelUp = NSEvent.mouseEvent(
                     with: .leftMouseUp,
                     location: NSPoint(x: -500, y: -500),
@@ -690,13 +741,21 @@ public final class FloatingGlassPanel: NSPanel {
             super.sendEvent(event)
 
         case .keyDown:
-            // Esc (keyCode 53) closes modal / unpins detail / hides panel
+            // Esc (keyCode 53) closes overlays / drawers / search / detail card step-by-step before hiding panel
             if event.keyCode == 53, let store = interactionState?.store {
                 if store.isShowingAddRevision {
                     store.isShowingAddRevision = false
+                    store.editingWorkIDForNewEvent = nil
                     return
                 } else if store.isShowingSettings {
                     store.isShowingSettings = false
+                    return
+                } else if store.isShowingDomainPopover {
+                    store.isShowingDomainPopover = false
+                    return
+                } else if !store.searchText.isEmpty {
+                    store.searchText = ""
+                    store.recomputeAll()
                     return
                 } else if store.pinnedItem != nil {
                     store.pinnedItem = nil
@@ -713,14 +772,40 @@ public final class FloatingGlassPanel: NSPanel {
         }
     }
 
-    private func shouldBypassWindowDrag(for view: NSView?) -> Bool {
+    private func isTextEditableControl(_ view: NSView?) -> Bool {
         var cur = view
         while let v = cur {
-            if v is NSSlider || v is NSTextView || v is NSTextField || v is NSDatePicker {
+            if v is NSTextView {
+                return true
+            }
+            if let tf = v as? NSTextField, tf.isEditable {
                 return true
             }
             let clsName = NSStringFromClass(type(of: v))
-            if clsName.contains("Slider") || clsName.contains("TextField") || clsName.contains("TextEditor") || clsName.contains("DatePicker") {
+            if clsName.contains("TextField") || clsName.contains("TextEditor") {
+                return true
+            }
+            cur = v.superview
+        }
+        return false
+    }
+
+    private func shouldBypassWindowDrag(for view: NSView?) -> Bool {
+        var cur = view
+        while let v = cur {
+            if v is NSSlider || v is NSSwitch || v is NSTextView || v is NSDatePicker {
+                return true
+            }
+            if let tf = v as? NSTextField, tf.isEditable {
+                return true
+            }
+            let clsName = NSStringFromClass(type(of: v))
+            if clsName.contains("Slider") ||
+                clsName.contains("Switch") ||
+                clsName.contains("Toggle") ||
+                clsName.contains("TextField") ||
+                clsName.contains("TextEditor") ||
+                clsName.contains("DatePicker") {
                 return true
             }
             cur = v.superview

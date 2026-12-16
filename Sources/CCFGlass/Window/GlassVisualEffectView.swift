@@ -27,8 +27,19 @@ public enum HapticEngine {
 
 // MARK: - Design Tokens (Xiaohongshu Floating Glass V2 Optical System)
 
+private struct UseInWindowGlassPreviewKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
+public extension EnvironmentValues {
+    var useInWindowGlassPreview: Bool {
+        get { self[UseInWindowGlassPreviewKey.self] }
+        set { self[UseInWindowGlassPreviewKey.self] = newValue }
+    }
+}
+
 public enum GlassTheme {
-    /// 仅在导出离线预览快照或分享卡时启用窗口内材质模糊，正式桌面运行采用 NSVisualEffectView(.behindWindow)
+    /// 兼容旧路径离线渲染开关（推荐优先通过 SwiftUI Environment `\.useInWindowGlassPreview` 局部注入）
     public nonisolated(unsafe) static var useInWindowPreviewMaterial: Bool = false
 
     /// 主翡翠绿高亮色
@@ -144,6 +155,7 @@ public struct GlassIslandContainer<Content: View>: View {
     public let accentRimColor: Color?
     public let trackHitRect: Bool
     @Environment(\.colorScheme) private var envScheme
+    @Environment(\.useInWindowGlassPreview) private var envUseInWindowPreview
     @ViewBuilder public let content: () -> Content
 
     public init(
@@ -169,7 +181,7 @@ public struct GlassIslandContainer<Content: View>: View {
         content()
             .background(
                 ZStack {
-                    if GlassTheme.useInWindowPreviewMaterial {
+                    if envUseInWindowPreview || GlassTheme.useInWindowPreviewMaterial {
                         shape.fill(.ultraThinMaterial)
                     } else {
                         BehindWindowBlurView(cornerRadius: cornerRadius)

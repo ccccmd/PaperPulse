@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UserNotifications
 import UniformTypeIdentifiers
 import CCFGlassCore
 
@@ -63,7 +64,7 @@ public struct RootDesktopGlassCanvasView: View {
                 store: store,
                 interactionState: interactionState
             )
-            .padding(.top, 54)
+            .padding(.top, 38)
             .onHover { inside in
                 interactionState.isCursorInsideDetailCard = inside
                 if !inside && store.pinnedItem == nil {
@@ -89,15 +90,11 @@ public struct RootDesktopGlassCanvasView: View {
     }
 }
 
-// MARK: - Research Work & Multi-Stage Submission Journey Glass Form Overlay
+// MARK: - Research Work & Multi-Stage Submission Journey Glass Form Overlay (100% Domain-Neutral)
 
 public struct AddRevisionOverlayView: View {
     @ObservedObject public var store: CCFDataStore
     @ObservedObject public var interactionState: PanelInteractionState
-
-    private let venuePresets = [
-        "ICSE", "FSE", "ASE", "ISSTA", "TOSEM", "TSE", "ESE (EMSE)", "JSS", "IST", "TPAMI"
-    ]
 
     public init(store: CCFDataStore, interactionState: PanelInteractionState) {
         self.store = store
@@ -136,9 +133,9 @@ public struct AddRevisionOverlayView: View {
                         .foregroundStyle(GlassTheme.textMuted)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("关闭表单")
             }
 
-            // Mode Switcher if user already has active works ("+ 新建科研工作" vs "➔ 已有工作追加进展/转投")
             if !activeWorks.isEmpty {
                 HStack(spacing: 6) {
                     modeTabButton(title: "新建科研工作", mode: 0)
@@ -156,6 +153,7 @@ public struct AddRevisionOverlayView: View {
 
                     eventKindPickerSection
                     venueInputSection
+                    domainSelectorSection
                     rankSelectorSection
                     reviewMetadataSection
                     nextDeadlineSection
@@ -178,8 +176,16 @@ public struct AddRevisionOverlayView: View {
         return Button {
             HapticEngine.subtleTick()
             interactionState.draftWorkMode = mode
-            if mode == 1, interactionState.draftSelectedWorkID.isEmpty, let first = activeWorks.first {
-                interactionState.draftSelectedWorkID = first.id
+            if mode == 1 {
+                let targetWork = activeWorks.first(where: { $0.id == interactionState.draftSelectedWorkID }) ?? activeWorks.first
+                if let work = targetWork {
+                    interactionState.draftSelectedWorkID = work.id
+                    if store.editingWorkIDForNewEvent == nil {
+                        interactionState.draftVenueAbbr = work.currentVenueAbbr
+                        interactionState.draftDomain = work.domain
+                        interactionState.draftRank = work.currentRank
+                    }
+                }
             }
         } label: {
             Text(title)
@@ -210,11 +216,11 @@ public struct AddRevisionOverlayView: View {
                 ForEach(activeWorks) { work in
                     let selected = interactionState.draftSelectedWorkID == work.id
                     Button {
+                        HapticEngine.subtleTick()
                         interactionState.draftSelectedWorkID = work.id
-                        if store.editingWorkIDForNewEvent != nil {
-                            interactionState.draftVenueAbbr = work.currentVenueAbbr
-                            interactionState.draftRank = work.currentRank
-                        }
+                        interactionState.draftVenueAbbr = work.currentVenueAbbr
+                        interactionState.draftDomain = work.domain
+                        interactionState.draftRank = work.currentRank
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: selected ? "largecircle.fill.circle" : "circle")
@@ -246,13 +252,12 @@ public struct AddRevisionOverlayView: View {
 
     private var titleInputSection: some View {
         fieldGroup(label: "科研工作简称 / 论文标题") {
-            TextField("例如 LLM4FL: 基于大模型的缺陷定位", text: $interactionState.draftPaperTitle)
+            TextField("例如 GraphRAG: 面向知识密集推理的检索增强", text: $interactionState.draftPaperTitle)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .foregroundStyle(GlassTheme.textPrimary)
                 .padding(8)
                 .background(glassInputBackground)
-                .onTapGesture { interactionState.focusWindowForTextInput() }
         }
     }
 
@@ -304,13 +309,12 @@ public struct AddRevisionOverlayView: View {
 
     private var venueInputSection: some View {
         fieldGroup(label: "当前目标会议 / 期刊") {
-            TextField("例如 ICSE / FSE / TOSEM / TSE", text: $interactionState.draftVenueAbbr)
+            TextField("例如 NeurIPS / SIGMOD / ASPLOS / TPAMI", text: $interactionState.draftVenueAbbr)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .foregroundStyle(GlassTheme.textPrimary)
                 .padding(8)
                 .background(glassInputBackground)
-                .onTapGesture { interactionState.focusWindowForTextInput() }
                 .onChange(of: interactionState.draftVenueAbbr) { _, val in
                     let trimmed = val.trimmingCharacters(in: .whitespaces)
                     if let match = store.allVenueSuggestions.first(where: {
@@ -328,7 +332,7 @@ public struct AddRevisionOverlayView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 5) {
-                    ForEach(venuePresets, id: \.self) { preset in
+                    ForEach(store.dynamicNeutralVenuePresets, id: \.self) { preset in
                         venuePresetChip(preset)
                     }
                 }
@@ -337,7 +341,7 @@ public struct AddRevisionOverlayView: View {
     }
 
     private func venuePresetChip(_ preset: String) -> some View {
-        let isSelected = interactionState.draftVenueAbbr == preset
+        let isSelected = interactionState.draftVenueAbbr.caseInsensitiveCompare(preset) == .orderedSame
         return Button(preset) {
             interactionState.draftVenueAbbr = preset
         }
@@ -351,6 +355,34 @@ public struct AddRevisionOverlayView: View {
         .background(
             Capsule().fill(isSelected ? GlassTheme.emerald.opacity(0.16) : Color.white.opacity(0.06))
         )
+    }
+
+    private var domainSelectorSection: some View {
+        fieldGroup(label: "所属 CCF 学科方向") {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4.5) {
+                    ForEach(CCFDomain.allCases) { dom in
+                        let selected = interactionState.draftDomain == dom
+                        Button {
+                            HapticEngine.subtleTick()
+                            interactionState.draftDomain = dom
+                        } label: {
+                            Text("\(dom.rawValue) \(dom.shortName)")
+                                .font(.system(size: 9.8, weight: selected ? .bold : .regular))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(selected ? GlassTheme.emerald : GlassTheme.textSecondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3.5)
+                                .background(
+                                    Capsule().fill(selected ? GlassTheme.emerald.opacity(0.18) : Color.white.opacity(0.06))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
     }
 
     private var rankSelectorSection: some View {
@@ -391,13 +423,12 @@ public struct AddRevisionOverlayView: View {
     private var reviewMetadataSection: some View {
         HStack(spacing: 6) {
             fieldGroup(label: "稿件编号（可选）") {
-                TextField("#1402 / TOSEM-89", text: $interactionState.draftManuscriptID)
+                TextField("#1402 / TPAMI-26-08", text: $interactionState.draftManuscriptID)
                     .textFieldStyle(.plain)
                     .font(.system(size: 11.5))
                     .foregroundStyle(GlassTheme.textPrimary)
                     .padding(7)
                     .background(glassInputBackground)
-                    .onTapGesture { interactionState.focusWindowForTextInput() }
             }
 
             fieldGroup(label: "审稿评分（可选）") {
@@ -407,7 +438,6 @@ public struct AddRevisionOverlayView: View {
                     .foregroundStyle(GlassTheme.textPrimary)
                     .padding(7)
                     .background(glassInputBackground)
-                    .onTapGesture { interactionState.focusWindowForTextInput() }
             }
         }
     }
@@ -437,13 +467,12 @@ public struct AddRevisionOverlayView: View {
 
     private var notesInputSection: some View {
         fieldGroup(label: "审稿意见要点 / 阶段复盘备忘（可选）") {
-            TextField("例如 Reviewer 2 建议补充 Defects4J 对比实验", text: $interactionState.draftNotes)
+            TextField("例如 Reviewer 2 建议补充消融实验与统计显著性检验", text: $interactionState.draftNotes)
                 .textFieldStyle(.plain)
                 .font(.system(size: 11.5))
                 .foregroundStyle(GlassTheme.textPrimary)
                 .padding(7.5)
                 .background(glassInputBackground)
-                .onTapGesture { interactionState.focusWindowForTextInput() }
         }
     }
 
@@ -464,7 +493,10 @@ public struct AddRevisionOverlayView: View {
             Button(isAppendingMode ? "记入投稿历程" : "建立工作档案") {
                 HapticEngine.alignmentClick()
                 let cleanVenue = interactionState.draftVenueAbbr.trimmingCharacters(in: .whitespacesAndNewlines)
-                let finalVenue = cleanVenue.isEmpty ? "ICSE" : cleanVenue
+                let fallbackVenue = store.prefilledRevisionVenue.isEmpty
+                    ? interactionState.draftDomain.representativeVenueAbbr
+                    : store.prefilledRevisionVenue
+                let finalVenue = cleanVenue.isEmpty ? fallbackVenue : cleanVenue
                 let nextDDL: Date? = interactionState.draftHasNextDeadline ? interactionState.draftDeadlineDate : nil
 
                 if isAppendingMode {
@@ -476,6 +508,7 @@ public struct AddRevisionOverlayView: View {
                         kind: interactionState.draftEventKind,
                         eventDate: interactionState.draftEventDate,
                         venueAbbr: finalVenue,
+                        domain: interactionState.draftDomain,
                         rank: interactionState.draftRank,
                         manuscriptID: interactionState.draftManuscriptID,
                         reviewScores: interactionState.draftReviewScores,
@@ -530,7 +563,7 @@ public struct AddRevisionOverlayView: View {
     }
 }
 
-// MARK: - Preferences & Notification Settings Glass Overlay
+// MARK: - Preferences & Notification Settings Glass Overlay (100% Domain-Neutral)
 
 public struct SettingsOverlayView: View {
     @ObservedObject public var store: CCFDataStore
@@ -558,6 +591,7 @@ public struct SettingsOverlayView: View {
                         .foregroundStyle(GlassTheme.textMuted)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("关闭偏好设置")
             }
 
             ScrollView(.vertical, showsIndicators: false) {
@@ -565,7 +599,7 @@ public struct SettingsOverlayView: View {
                     edgeSnapAndAutoHideSection
                     pinModeSection
                     glassOpacitySection
-                    sePriorityToggle
+                    notificationToggleSection
                     reminderSettingsSection
                 }
             }
@@ -718,19 +752,26 @@ public struct SettingsOverlayView: View {
         }
     }
 
-    private var sePriorityToggle: some View {
-        Toggle(isOn: $store.preferences.prioritizeSE) {
+    private var notificationToggleSection: some View {
+        Toggle(isOn: $store.preferences.notifyAllWatchedAndRevisions) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("同时间窗口优先置顶 SE 软工条目")
+                Text("开启已关注与个人在研节点系统推送提醒")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(GlassTheme.textPrimary)
-                Text("开启全 10 类学科时，相近截稿期内优先排前软件工程会议/期刊")
+                Text("按下方提前天数及截稿前 3 小时自动发送 macOS 本地通知")
                     .font(.system(size: 10))
                     .foregroundStyle(GlassTheme.textMuted)
             }
         }
         .toggleStyle(.switch)
         .tint(GlassTheme.emerald)
+        .onChange(of: store.preferences.notifyAllWatchedAndRevisions) { _, enabled in
+            if enabled {
+                Task { await store.scheduleSystemNotifications() }
+            } else if NotificationScheduler.shared.isAppBundleAvailable {
+                UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+            }
+        }
     }
 
     private var reminderSettingsSection: some View {
@@ -809,11 +850,9 @@ public struct SettingsOverlayView: View {
     }
 
     private func exportAllWatchedICS() {
-        let targets = (store.overviewItems + store.personalRevisionItems).filter {
-            $0.targetDate != nil && (store.isWatched($0) || $0.category == .personalRevision)
-        }
+        let targets = store.allWatchedAndPersonalTargets
         guard !targets.isEmpty else {
-            store.showToast("暂无含具体截止日期的已关注条目")
+            store.showToast("暂无含具体截止日期的已关注或在研条目")
             return
         }
         let ics = CalendarExportService.generateICS(for: targets)
@@ -878,12 +917,16 @@ public struct EdgePeekHandleView: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("展开 CCFGlass 悬浮侧边栏")
         .offset(x: peekShift)
         .onHover { inside in
+            interactionState.isHoveringEdgeHandle = inside
             if inside {
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 120_000_000)
-                    interactionState.untuckFromEdge(fromHover: true)
+                    if interactionState.isHoveringEdgeHandle {
+                        interactionState.untuckFromEdge(fromHover: true)
+                    }
                 }
             }
         }

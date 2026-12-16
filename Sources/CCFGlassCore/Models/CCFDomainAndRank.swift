@@ -1,15 +1,15 @@
 import Foundation
 
-/// CCF 推荐国际学术会议和期刊的全部 10 大计算机学科领域
+/// CCF 推荐国际学术会议和期刊的全部 10 大计算机学科领域（按 CCF 官方目录 1–10 顺序排列）
 public enum CCFDomain: String, Codable, CaseIterable, Identifiable, Sendable {
-    case SE = "SE"
-    case AI = "AI"
-    case SC = "SC"
-    case DB = "DB"
     case DS = "DS"
     case NW = "NW"
+    case SC = "SC"
+    case SE = "SE"
+    case DB = "DB"
     case CT = "CT"
     case CG = "CG"
+    case AI = "AI"
     case HI = "HI"
     case MX = "MX"
 
@@ -17,14 +17,14 @@ public enum CCFDomain: String, Codable, CaseIterable, Identifiable, Sendable {
 
     public var shortName: String {
         switch self {
-        case .SE: return "软件工程"
-        case .AI: return "人工智能"
-        case .SC: return "网络安全"
-        case .DB: return "数据库/挖掘"
         case .DS: return "体系结构/系统"
         case .NW: return "计算机网络"
+        case .SC: return "网络安全"
+        case .SE: return "软件工程"
+        case .DB: return "数据库/挖掘"
         case .CT: return "计算机理论"
         case .CG: return "图形学/多媒体"
+        case .AI: return "人工智能"
         case .HI: return "人机交互"
         case .MX: return "交叉/综合/新兴"
         }
@@ -32,14 +32,14 @@ public enum CCFDomain: String, Codable, CaseIterable, Identifiable, Sendable {
 
     public var fullName: String {
         switch self {
-        case .SE: return "软件工程 / 系统软件 / 程序设计语言"
-        case .AI: return "人工智能"
-        case .SC: return "网络与信息安全"
-        case .DB: return "数据库 / 数据挖掘 / 内容检索"
         case .DS: return "计算机体系结构 / 并行与分布计算 / 存储系统"
         case .NW: return "计算机网络"
+        case .SC: return "网络与信息安全"
+        case .SE: return "软件工程 / 系统软件 / 程序设计语言"
+        case .DB: return "数据库 / 数据挖掘 / 内容检索"
         case .CT: return "计算机科学理论"
         case .CG: return "计算机图形学与多媒体"
+        case .AI: return "人工智能"
         case .HI: return "人机交互与普适计算"
         case .MX: return "交叉 / 综合 / 新兴"
         }
@@ -47,16 +47,32 @@ public enum CCFDomain: String, Codable, CaseIterable, Identifiable, Sendable {
 
     public var symbolName: String {
         switch self {
-        case .SE: return "chevron.left.forwardslash.chevron.right"
-        case .AI: return "sparkles"
-        case .SC: return "lock.shield"
-        case .DB: return "cylinder.split.1x2"
         case .DS: return "cpu"
         case .NW: return "network"
+        case .SC: return "lock.shield"
+        case .SE: return "chevron.left.forwardslash.chevron.right"
+        case .DB: return "cylinder.split.1x2"
         case .CT: return "function"
         case .CG: return "cube.transparent"
+        case .AI: return "sparkles"
         case .HI: return "hand.point.up.braille"
         case .MX: return "atom"
+        }
+    }
+
+    /// 各学科方向代表性 CCF-A 旗舰会议/期刊（用于动态无偏见快捷预设）
+    public var representativeVenueAbbr: String {
+        switch self {
+        case .DS: return "ASPLOS"
+        case .NW: return "SIGCOMM"
+        case .SC: return "CCS"
+        case .SE: return "ICSE"
+        case .DB: return "SIGMOD"
+        case .CT: return "STOC"
+        case .CG: return "SIGGRAPH"
+        case .AI: return "NeurIPS"
+        case .HI: return "CHI"
+        case .MX: return "WWW"
         }
     }
 }

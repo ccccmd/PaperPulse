@@ -9,17 +9,32 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
     private var panel: FloatingGlassPanel!
     private var statusBar: StatusBarController!
     private var hotKeyController: GlobalHotKeyController!
+    private var cliTempStorageDir: URL?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        installStandardEditMenu()
 
-        store = CCFDataStore()
+        let isCLIDiagnosticMode = CommandLine.arguments.contains("--verify-window-mechanics")
+            || CommandLine.arguments.contains(where: { $0.hasPrefix("--render-snapshots=") })
+
+        if isCLIDiagnosticMode {
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ccfglass-cli-\(UUID().uuidString)", isDirectory: true)
+            cliTempStorageDir = tmp
+            store = CCFDataStore(service: CCFDataService(storageDirectory: tmp), enableBackgroundNetworking: false)
+        } else {
+            store = CCFDataStore()
+        }
+
         interactionState = PanelInteractionState()
+        interactionState.disableWindowStatePersistence = isCLIDiagnosticMode
         panel = FloatingGlassPanel()
         interactionState.panel = panel
         interactionState.store = store
         panel.interactionState = interactionState
-        interactionState.restoreSavedPositionOnLaunch()
+        if !isCLIDiagnosticMode {
+            interactionState.restoreSavedPositionOnLaunch()
+        }
 
         applyLaunchArgumentsIfPresent()
 
@@ -34,7 +49,7 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
         panel.contentView = hostingView
         panel.applyPinMode(store.preferences.windowPinMode)
 
-        if store.preferences.windowPinMode != .hotkeyOverlay {
+        if !isCLIDiagnosticMode && store.preferences.windowPinMode != .hotkeyOverlay {
             panel.orderFrontRegardless()
         }
 
@@ -43,14 +58,17 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
             interactionState: interactionState,
             panel: panel
         )
-        hotKeyController = GlobalHotKeyController { [weak self] in
-            self?.interactionState.toggleVisibilityFromShortcutOrMenuBar()
+        if !isCLIDiagnosticMode {
+            hotKeyController = GlobalHotKeyController { [weak self] in
+                self?.interactionState.toggleVisibilityFromShortcutOrMenuBar()
+            }
         }
 
         if CommandLine.arguments.contains("--verify-window-mechanics") {
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 350_000_000)
+                try? await Task.sleep(nanoseconds: 250_000_000)
                 let ok = self.runWindowMechanicsSelfTest()
+                self.cleanupCLITempDir()
                 exit(ok ? 0 : 1)
             }
             return
@@ -59,11 +77,50 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
         if let snapArg = CommandLine.arguments.first(where: { $0.hasPrefix("--render-snapshots=") }) {
             let outDir = String(snapArg.dropFirst("--render-snapshots=".count))
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 600_000_000)
+                try? await Task.sleep(nanoseconds: 450_000_000)
                 await self.exportVerificationSnapshots(to: URL(fileURLWithPath: outDir))
+                self.cleanupCLITempDir()
                 NSApp.terminate(nil)
             }
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        store?.invalidateTimers()
+        interactionState?.invalidateTimers()
+        cleanupCLITempDir()
+    }
+
+    private func cleanupCLITempDir() {
+        if let tmp = cliTempStorageDir {
+            try? FileManager.default.removeItem(at: tmp)
+            cliTempStorageDir = nil
+        }
+    }
+
+    /// 为 LSUIElement / .accessory 模式注册标准 Edit 快捷键菜单，确保搜索框与表单内 ⌘A / ⌘C / ⌘V / ⌘X / ⌘Z 原生可用
+    private func installStandardEditMenu() {
+        let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "退出 CCFGlass", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+
+        let editMenuItem = NSMenuItem()
+        mainMenu.addItem(editMenuItem)
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+
+        NSApp.mainMenu = mainMenu
     }
 
     private func applyLaunchArgumentsIfPresent() {
@@ -87,70 +144,73 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Renders 2x Retina verification snapshots of all V2 interactive glass states over a warm dark-desk studio backdrop
+    /// Renders 2x Retina verification snapshots across all 10 CS domains over a warm studio backdrop
     private func exportVerificationSnapshots(to directory: URL) async {
-        GlassTheme.useInWindowPreviewMaterial = true
-        let originalSprint = store.activeSprint
-        let originalDomains = store.preferences.enabledDomains
-        let originalRanks = store.preferences.enabledRanks
-        let originalWorks = store.researchWorks
+        interactionState.disableDetailAnimationForSnapshots = true
         defer {
-            store.searchText = ""
-            store.isShowingDomainPopover = false
-            store.isShowingSettings = false
-            store.isShowingAddRevision = false
-            store.preferences.enabledDomains = originalDomains
-            store.preferences.enabledRanks = originalRanks
-            store.researchWorks = originalWorks
-            store.activeSprint = originalSprint
-            GlassTheme.useInWindowPreviewMaterial = false
+            interactionState.disableDetailAnimationForSnapshots = false
         }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        // Add a representative multi-domain watchlist for realistic overview preview (AI + DB + DS + SC)
+        store.preferences.watchedVenueKeys = [
+            "conf:AI:CVPR", "conf:AI:ACL", "conf:DB:VLDB", "conf:SC:CCS", "journal:TPAMI"
+        ]
+        store.recomputeAll()
 
         // State 1: Collapsed Floating Glass Rail
         store.isExpanded = false
         store.pinnedItem = nil
         interactionState.hoveredRailKey = "ring"
-        try? await Task.sleep(nanoseconds: 200_000_000)
+        try? await Task.sleep(nanoseconds: 180_000_000)
         renderSnapshot(named: "v2_1_collapsed_ring_rail.png", in: directory)
 
-        // State 2: Expanded Sidebar with Quick Command Preview + Active Sprint Cabin HUD
+        // State 2: Expanded Sidebar with Quick Command Preview + Active Sprint Cabin HUD (Pan-CS)
         interactionState.hoveredRailKey = nil
         store.isExpanded = true
         store.expandedSections = [.overview]
         store.pinnedItem = nil
         store.hoveredItem = nil
-        if let issta = store.conferenceItems.first(where: { $0.abbr == "ISSTA" }) {
+        if let sprintCandidate = store.conferenceItems.first(where: { $0.abbr == "ACL" })
+            ?? store.conferenceItems.first(where: { $0.rank == .A }) {
             var demoChecklist = SprintChecklistItem.defaultConferenceChecklist
             demoChecklist[0].isDone = true
             demoChecklist[1].isDone = true
             store.activeSprint = ActiveSprintConfig(
-                targetWatchKey: issta.watchKey,
-                targetDisplayTitle: "ISSTA 2027",
+                targetWatchKey: sprintCandidate.watchKey,
+                targetItemID: sprintCandidate.id,
+                targetDisplayTitle: "\(sprintCandidate.abbr) \(sprintCandidate.yearLabel ?? "")",
                 checklist: demoChecklist
             )
         }
-        store.searchText = "+ tosem r1 45d"
+        store.searchText = "+ tpami r1 45d"
         interactionState.hoveredRowID = "sec-overview"
-        try? await Task.sleep(nanoseconds: 200_000_000)
+        try? await Task.sleep(nanoseconds: 180_000_000)
         renderSnapshot(named: "v2_2_sprint_and_command.png", in: directory)
 
-        // State 3: Expanded Sidebar + Floating Detail Card with Plan B Relay
+        // State 3: Expanded Sidebar + Floating Detail Card with 5-Year Sparkline & Plan B Relay
         store.searchText = ""
-        store.activeSprint = originalSprint
+        store.activeSprint = nil
+        store.recomputeAll()
         store.expandedSections = [.overview, .notifications]
-        let icseRelayCandidate = store.notificationItems.first(where: { $0.abbr == "ICSE" && !$0.acceptanceHistory.isEmpty })
-            ?? store.conferenceItems.first(where: { $0.abbr == "ISSTA" && !$0.acceptanceHistory.isEmpty })
-        store.pinnedItem = icseRelayCandidate
-        if let rc = icseRelayCandidate {
+        let relayCandidate = (store.notificationItems + store.conferenceItems).first(where: { item in
+            item.rank == .A &&
+            !item.acceptanceHistory.isEmpty &&
+            !store.relayRecommendations(for: item).relays.isEmpty &&
+            (item.abbr == "CVPR" || item.abbr == "ACL" || item.abbr == "CCS" || item.abbr == "SIGMOD" || item.abbr == "VLDB")
+        }) ?? (store.notificationItems + store.conferenceItems).first(where: {
+            !$0.acceptanceHistory.isEmpty && !store.relayRecommendations(for: $0).relays.isEmpty
+        })
+        store.pinnedItem = relayCandidate
+        if let rc = relayCandidate {
             interactionState.hoveredRowID = "overview-\(rc.id)"
-            interactionState.hoveredRowHorizonDays = 3.0
+            interactionState.hoveredRowHorizonDays = 8.0
         }
-        try? await Task.sleep(nanoseconds: 200_000_000)
+        try? await Task.sleep(nanoseconds: 180_000_000)
         renderSnapshot(named: "v2_3_relay_detail_card.png", in: directory)
 
         // State 4: Clipboard Share Card
-        if let shareTarget = icseRelayCandidate {
+        if let shareTarget = relayCandidate {
             ShareCardRenderer.copyShareCardToClipboard(
                 item: shareTarget,
                 store: store,
@@ -161,31 +221,36 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        // Stress Test 1: Exact reproduction of user's screenshot (1 domain selected + domain drawer open + 5-button watched+sprinting detail card!)
+        // Stress Test 1: 10-Domain Filter Matrix Open (verifying official CCF 1-10 order DS..MX & zero SE bias button)
         store.toastMessage = nil
-        store.preferences.enabledDomains = [.SE]
+        store.preferences.enabledDomains = Set(CCFDomain.allCases)
         store.isShowingDomainPopover = true
-        if let issta = store.conferenceItems.first(where: { $0.abbr == "ISSTA" }) {
-            store.activeSprint = ActiveSprintConfig(targetWatchKey: issta.watchKey, targetDisplayTitle: "ISSTA 2027")
-            store.pinnedItem = issta
+        if let target = relayCandidate ?? store.conferenceItems.first {
+            store.activeSprint = ActiveSprintConfig(
+                targetWatchKey: target.watchKey,
+                targetItemID: target.id,
+                targetDisplayTitle: "\(target.abbr) \(target.yearLabel ?? "")"
+            )
+            store.pinnedItem = target
         }
-        try? await Task.sleep(nanoseconds: 200_000_000)
+        try? await Task.sleep(nanoseconds: 180_000_000)
         renderSnapshot(named: "stress_1_domain_drawer_single_se.png", in: directory)
 
-        // Stress Test 2: Settings Overlay (3 edge-snap buttons + 5 reminder day pills)
+        // Stress Test 2: Settings Overlay (verifying neutral notification toggle & zero SE priority toggle)
+        store.activeSprint = nil
         store.isShowingDomainPopover = false
         store.isShowingSettings = true
-        try? await Task.sleep(nanoseconds: 200_000_000)
+        try? await Task.sleep(nanoseconds: 180_000_000)
         renderSnapshot(named: "stress_2_settings_overlay.png", in: directory)
 
-        // State 5: Research Work & Multi-Venue Submission Journey Timeline Card
+        // State 5: Research Work & Multi-Venue Submission Journey Timeline Card (Pan-CS Example)
         store.isShowingSettings = false
         store.preferences.enabledDomains = Set(CCFDomain.allCases)
         let now = Date()
         let demoWork = ResearchWorkProject(
-            title: "LLM4FL: 基于大模型的缺陷定位",
-            currentVenueAbbr: "TOSEM",
-            domain: .SE,
+            title: "GraphRAG: 面向知识密集推理的高效检索增强",
+            currentVenueAbbr: "TPAMI",
+            domain: .AI,
             currentRank: .A,
             nextDeadline: now.addingTimeInterval(28 * 86400 + 5 * 3600),
             createdAt: now.addingTimeInterval(-125 * 86400),
@@ -193,42 +258,42 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
                 SubmissionJourneyEvent(
                     kind: .submitted,
                     timestamp: now.addingTimeInterval(-120 * 86400),
-                    venueAbbr: "ICSE",
+                    venueAbbr: "NeurIPS",
                     rank: .A,
-                    manuscriptID: "#1402",
-                    note: "ICSE Research Track 初稿投递"
+                    manuscriptID: "#4812",
+                    note: "NeurIPS Main Track 初稿投递"
                 ),
                 SubmissionJourneyEvent(
                     kind: .rebuttalSubmitted,
                     timestamp: now.addingTimeInterval(-72 * 86400),
-                    venueAbbr: "ICSE",
+                    venueAbbr: "NeurIPS",
                     rank: .A,
-                    reviewScores: "WA / WR / R",
-                    note: "提交 800 词 Rebuttal 回应真实缺陷泛化性问题"
+                    reviewScores: "6 / 5 / 4 / 6",
+                    note: "提交 Author Rebuttal 补充长上下文检索延迟消融实验"
                 ),
                 SubmissionJourneyEvent(
                     kind: .rejected,
                     timestamp: now.addingTimeInterval(-50 * 86400),
-                    venueAbbr: "ICSE",
+                    venueAbbr: "NeurIPS",
                     rank: .A,
-                    reviewScores: "WA / WR / R",
-                    note: "未录用；吸收 R2 建议扩充 Defects4J V2 实验后转投顶刊"
+                    reviewScores: "Borderline",
+                    note: "未录用；吸收 AC 建议增加多跳推理理论边界分析后转投顶刊"
                 ),
                 SubmissionJourneyEvent(
                     kind: .submitted,
                     timestamp: now.addingTimeInterval(-32 * 86400),
-                    venueAbbr: "TOSEM",
+                    venueAbbr: "TPAMI",
                     rank: .A,
-                    manuscriptID: "TOSEM-26-0418",
-                    note: "扩充 18 页实验正式转投 ACM TOSEM"
+                    manuscriptID: "TPAMI-2026-10-2194",
+                    note: "重构扩展为 16 页长文正式转投 IEEE TPAMI"
                 ),
                 SubmissionJourneyEvent(
                     kind: .majorRevision,
                     timestamp: now.addingTimeInterval(-2 * 86400),
-                    venueAbbr: "TOSEM",
+                    venueAbbr: "TPAMI",
                     rank: .A,
                     reviewScores: "Major / Minor / Minor",
-                    note: "一审返回大修，三位审稿人评价正面，需在 30 天内补统计显著性检验"
+                    note: "一审返回大修，三位审稿人评价积极，需在 30 天内补充跨领域基准对比"
                 )
             ]
         )
@@ -236,14 +301,13 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
         store.expandedSections = [.revisions, .overview]
         store.activeSection = .revisions
         store.pinnedItem = store.personalRevisionItems.first
-        try? await Task.sleep(nanoseconds: 220_000_000)
+        try? await Task.sleep(nanoseconds: 200_000_000)
         renderSnapshot(named: "v2_5_paper_journey_timeline.png", in: directory)
     }
 
     private func renderSnapshot(named fileName: String, in directory: URL) {
         let previewSize = NSSize(width: 716, height: 706)
         let previewScene = ZStack(alignment: .topLeading) {
-            // Warm lamp-lit dark wooden desk ambient backdrop (demonstrating frosted glass layering)
             LinearGradient(
                 colors: [
                     Color(red: 0.16, green: 0.10, blue: 0.06),
@@ -282,6 +346,7 @@ final class CCFGlassAppDelegate: NSObject, NSApplicationDelegate {
         }
         .frame(width: previewSize.width, height: previewSize.height)
         .environment(\.colorScheme, .dark)
+        .environment(\.useInWindowGlassPreview, true)
 
         let snapWindow = NSWindow(
             contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: previewSize),

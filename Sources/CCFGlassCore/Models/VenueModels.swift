@@ -71,6 +71,7 @@ public struct RawConferenceVenue: Codable, Sendable {
     public let rank: RawRankInfo
     public let dblp: String?
     public let confs: [RawConferenceEdition]
+    public let conference_key: String?
 
     public init(
         title: String,
@@ -78,7 +79,8 @@ public struct RawConferenceVenue: Codable, Sendable {
         sub: String,
         rank: RawRankInfo,
         dblp: String? = nil,
-        confs: [RawConferenceEdition]
+        confs: [RawConferenceEdition],
+        conference_key: String? = nil
     ) {
         self.title = title
         self.description = description
@@ -86,6 +88,15 @@ public struct RawConferenceVenue: Codable, Sendable {
         self.rank = rank
         self.dblp = dblp
         self.confs = confs
+        self.conference_key = conference_key
+    }
+
+    /// 跨学科无碰撞唯一标识（区分例如 SC/fse 与 SE/fse、DS/sec 与 SC/sec）
+    public var normalizedAcceptanceKey: String {
+        if let key = conference_key?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+            return key.lowercased()
+        }
+        return "\(sub.lowercased())/\((dblp ?? title).lowercased())"
     }
 }
 
@@ -96,16 +107,50 @@ public struct RawAcceptanceYear: Codable, Sendable {
     public let str: String?
     public let rate: Double?
     public let source: String?
+
+    public init(
+        year: Int,
+        submitted: Int? = nil,
+        accepted: Int? = nil,
+        str: String? = nil,
+        rate: Double? = nil,
+        source: String? = nil
+    ) {
+        self.year = year
+        self.submitted = submitted
+        self.accepted = accepted
+        self.str = str
+        self.rate = rate
+        self.source = source
+    }
 }
 
 public struct RawAcceptanceVenue: Codable, Sendable {
     public let title: String
     public let accept_rates: [RawAcceptanceYear]
+    public let conference_key: String?
+
+    public init(
+        title: String,
+        accept_rates: [RawAcceptanceYear],
+        conference_key: String? = nil
+    ) {
+        self.title = title
+        self.accept_rates = accept_rates
+        self.conference_key = conference_key
+    }
+
+    public var normalizedAcceptanceKey: String {
+        if let key = conference_key?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+            return key.lowercased()
+        }
+        return title.lowercased()
+    }
 }
 
 // MARK: - Journal & Special Issue Models
 
-public struct JournalVenue: Codable, Identifiable, Sendable {
+public struct JournalVenue: Codable, Identifiable, Equatable, Sendable {
     public let id: String
     public let abbr: String
     public let title: String
@@ -117,11 +162,11 @@ public struct JournalVenue: Codable, Identifiable, Sendable {
     public let journalFirst: String?
     public let cycle: String
 
-    public var domain: CCFDomain { CCFDomain(rawValue: sub) ?? .SE }
+    public var domain: CCFDomain { CCFDomain(rawValue: sub) ?? .MX }
     public var ccfRank: CCFRank { CCFRank(rawValue: rank) ?? .N }
 }
 
-public struct SpecialIssueNotice: Codable, Identifiable, Sendable {
+public struct SpecialIssueNotice: Codable, Identifiable, Equatable, Sendable {
     public let id: String
     public let journalAbbr: String
     public let sub: String
@@ -160,7 +205,7 @@ public struct SpecialIssueNotice: Codable, Identifiable, Sendable {
         self.source = source
     }
 
-    public var domain: CCFDomain { CCFDomain(rawValue: sub) ?? .SE }
+    public var domain: CCFDomain { CCFDomain(rawValue: sub) ?? .MX }
     public var ccfRank: CCFRank { CCFRank(rawValue: rank) ?? .B }
     public var milestoneKind: MilestoneKind {
         kind == "journalFirst" ? .journalFirst : .specialIssue
@@ -185,7 +230,7 @@ public struct CustomRevisionTask: Codable, Identifiable, Equatable, Sendable {
         id: String = UUID().uuidString,
         title: String,
         venueAbbr: String,
-        domain: CCFDomain = .SE,
+        domain: CCFDomain = .MX,
         rank: CCFRank = .A,
         stageLabel: String = "Major Revision",
         deadline: Date,
@@ -234,9 +279,13 @@ public struct FeedDiffNotice: Codable, Identifiable, Equatable, Sendable {
 // MARK: - User Preferences
 
 public struct UserPreferences: Codable, Equatable, Sendable {
+    public static let legacyDefaultSEWatchlist: Set<String> = [
+        "conf:SE:ICSE", "conf:SE:FSE", "conf:SE:ASE", "conf:SE:ISSTA",
+        "journal:TOSEM", "journal:TSE", "journal:ESE (EMSE)"
+    ]
+
     public var enabledDomains: Set<CCFDomain>
     public var enabledRanks: Set<CCFRank>
-    public var prioritizeSE: Bool
     public var watchedVenueKeys: Set<String>
     public var windowPinMode: WindowPinMode
     public var edgeDockSide: EdgeDockSide
@@ -245,26 +294,23 @@ public struct UserPreferences: Codable, Equatable, Sendable {
     public var glassDarkness: Double
     public var reminderLeadDays: [Int]
     public var notifyAllWatchedAndRevisions: Bool
+    public var hasMigratedNeutralWatchlist: Bool
 
     public init(
         enabledDomains: Set<CCFDomain> = Set(CCFDomain.allCases),
         enabledRanks: Set<CCFRank> = Set(CCFRank.standardTiers),
-        prioritizeSE: Bool = true,
-        watchedVenueKeys: Set<String> = [
-            "conf:SE:ICSE", "conf:SE:FSE", "conf:SE:ASE", "conf:SE:ISSTA",
-            "journal:TOSEM", "journal:TSE", "journal:ESE (EMSE)"
-        ],
+        watchedVenueKeys: Set<String> = [],
         windowPinMode: WindowPinMode = .alwaysOnTop,
         edgeDockSide: EdgeDockSide = .none,
         autoHideWhenDocked: Bool = false,
         presentationPrivacyMode: Bool = false,
         glassDarkness: Double = 0.42,
         reminderLeadDays: [Int] = [14, 7, 3, 1],
-        notifyAllWatchedAndRevisions: Bool = true
+        notifyAllWatchedAndRevisions: Bool = true,
+        hasMigratedNeutralWatchlist: Bool = true
     ) {
         self.enabledDomains = enabledDomains
         self.enabledRanks = enabledRanks
-        self.prioritizeSE = prioritizeSE
         self.watchedVenueKeys = watchedVenueKeys
         self.windowPinMode = windowPinMode
         self.edgeDockSide = edgeDockSide
@@ -273,17 +319,21 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         self.glassDarkness = glassDarkness
         self.reminderLeadDays = reminderLeadDays
         self.notifyAllWatchedAndRevisions = notifyAllWatchedAndRevisions
+        self.hasMigratedNeutralWatchlist = hasMigratedNeutralWatchlist
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabledDomains = try c.decodeIfPresent(Set<CCFDomain>.self, forKey: .enabledDomains) ?? Set(CCFDomain.allCases)
         enabledRanks = try c.decodeIfPresent(Set<CCFRank>.self, forKey: .enabledRanks) ?? Set(CCFRank.standardTiers)
-        prioritizeSE = try c.decodeIfPresent(Bool.self, forKey: .prioritizeSE) ?? true
-        watchedVenueKeys = try c.decodeIfPresent(Set<String>.self, forKey: .watchedVenueKeys) ?? [
-            "conf:SE:ICSE", "conf:SE:FSE", "conf:SE:ASE", "conf:SE:ISSTA",
-            "journal:TOSEM", "journal:TSE", "journal:ESE (EMSE)"
-        ]
+        let decodedWatch = try c.decodeIfPresent(Set<String>.self, forKey: .watchedVenueKeys) ?? []
+        let migrated = try c.decodeIfPresent(Bool.self, forKey: .hasMigratedNeutralWatchlist) ?? false
+        if !migrated && decodedWatch == Self.legacyDefaultSEWatchlist {
+            watchedVenueKeys = []
+        } else {
+            watchedVenueKeys = decodedWatch
+        }
+        hasMigratedNeutralWatchlist = true
         windowPinMode = try c.decodeIfPresent(WindowPinMode.self, forKey: .windowPinMode) ?? .alwaysOnTop
         edgeDockSide = try c.decodeIfPresent(EdgeDockSide.self, forKey: .edgeDockSide) ?? .none
         autoHideWhenDocked = try c.decodeIfPresent(Bool.self, forKey: .autoHideWhenDocked) ?? false
@@ -333,7 +383,7 @@ public struct AcceptanceYearPoint: Identifiable, Equatable, Sendable {
     }
 }
 
-public enum TrackedCategory: String, Sendable {
+public enum TrackedCategory: String, Equatable, Sendable {
     case conferenceSubmission
     case notificationAndRebuttal
     case specialIssueAndJF
@@ -426,14 +476,5 @@ public struct TrackedDisplayItem: Identifiable, Equatable, Sendable {
         self.openSpecialIssues = openSpecialIssues
         self.revisionTask = revisionTask
         self.workProject = workProject
-    }
-
-    public static func == (lhs: TrackedDisplayItem, rhs: TrackedDisplayItem) -> Bool {
-        lhs.id == rhs.id &&
-        lhs.targetDate == rhs.targetDate &&
-        lhs.milestoneKind == rhs.milestoneKind &&
-        lhs.isExtended == rhs.isExtended &&
-        lhs.revisionTask == rhs.revisionTask &&
-        lhs.workProject == rhs.workProject
     }
 }

@@ -42,9 +42,9 @@ public final class StatusBarController: NSObject {
 
     private func bindUpdates() {
         store.$overviewItems
-            .combineLatest(store.$conferenceItems, store.$now)
+            .combineLatest(store.$conferenceItems, store.$now, store.$activeSprint)
             .receive(on: RunLoop.main)
-            .sink { [weak self] _, _, _ in
+            .sink { [weak self] _, _, _, _ in
                 guard let self, let button = self.statusItem.button else { return }
                 button.title = " \(self.store.menuBarSummaryText)"
             }
@@ -180,6 +180,9 @@ public final class StatusBarController: NSObject {
     @objc private func toggleExpandWidthAction() {
         interactionState.showPanelFromMenuBarOrHotkey()
         store.isExpanded.toggle()
+        if store.isExpanded {
+            interactionState.ensureExpandedIslandWithinScreenBounds()
+        }
     }
 
     @objc private func snapLeftAction() {
@@ -216,12 +219,10 @@ public final class StatusBarController: NSObject {
     }
 
     @objc private func exportWatchlistICSAction() {
-        let targets = (store.overviewItems + store.personalRevisionItems).filter {
-            $0.targetDate != nil && (store.isWatched($0) || $0.category == .personalRevision)
-        }
+        let targets = store.allWatchedAndPersonalTargets
         guard !targets.isEmpty else {
             interactionState.showPanelFromMenuBarOrHotkey()
-            store.showToast("请先收藏至少一个有截止日期的会议/特刊")
+            store.showToast("请先收藏至少一个有截止日期的会议/特刊或建立在研工作")
             return
         }
         let ics = CalendarExportService.generateICS(for: targets)

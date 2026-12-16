@@ -19,14 +19,15 @@ public struct SprintChecklistItem: Codable, Identifiable, Equatable, Sendable {
             SprintChecklistItem(id: "abs", title: "Abstract 摘要占坑与作者顺序锁定"),
             SprintChecklistItem(id: "anon", title: "双盲匿名自检（Git 仓库 / 致谢 / PDF 元数据）"),
             SprintChecklistItem(id: "page", title: "正文与参考文献页数合规核对"),
-            SprintChecklistItem(id: "art", title: "开源 Artifact / 匿名复现包链接有效性"),
-            SprintChecklistItem(id: "upload", title: "HotCRP / EasyChair 终版 PDF 字体嵌入确认")
+            SprintChecklistItem(id: "art", title: "开源代码 / 匿名复现材料链接有效性"),
+            SprintChecklistItem(id: "upload", title: "投稿系统终版 PDF 字体嵌入确认")
         ]
     }
 }
 
 public struct ActiveSprintConfig: Codable, Equatable, Sendable {
     public var targetWatchKey: String
+    public var targetItemID: String?
     public var targetDisplayTitle: String
     public var checklist: [SprintChecklistItem]
     public var linkedPDFPath: String?
@@ -34,12 +35,14 @@ public struct ActiveSprintConfig: Codable, Equatable, Sendable {
 
     public init(
         targetWatchKey: String,
+        targetItemID: String? = nil,
         targetDisplayTitle: String,
         checklist: [SprintChecklistItem] = SprintChecklistItem.defaultConferenceChecklist,
         linkedPDFPath: String? = nil,
         pageLimit: Int = 10
     ) {
         self.targetWatchKey = targetWatchKey
+        self.targetItemID = targetItemID
         self.targetDisplayTitle = targetDisplayTitle
         self.checklist = checklist
         self.linkedPDFPath = linkedPDFPath
@@ -108,7 +111,7 @@ public struct RelayRecommendation: Identifiable, Equatable, Sendable {
 }
 
 public enum ResubmissionRelayEngine {
-    /// 基于当前会议的放榜日（Decision Date，若暂无则以截稿日+75天推算），推荐放榜后 10~85 天黄金改稿窗内的同领域接力目标
+    /// 基于当前会议的放榜日（Decision Date，若暂无则以截稿日+75天推算），推荐放榜后 8~110 天黄金改稿窗内的同领域接力目标
     public static func recommendRelayTargets(
         for source: TrackedDisplayItem,
         conferencePool: [TrackedDisplayItem],
@@ -119,7 +122,6 @@ public enum ResubmissionRelayEngine {
             return ("", [])
         }
 
-        // Find decision notification date from 4-stage track, or fallback
         let decisionStageDate = source.stages.first(where: { $0.kind == .decisionNotification })?.date
         let anchorDate: Date
         let anchorDesc: String
@@ -135,9 +137,11 @@ public enum ResubmissionRelayEngine {
             return ("", [])
         }
 
-        var candidates: [RelayRecommendation] = []
-        let minBuffer: TimeInterval = 8 * 86400    // 至少留 8 天吸收审稿意见改稿
-        let maxBuffer: TimeInterval = 110 * 86400  // 3.5 个月内不浪费空窗期
+        let minBuffer: TimeInterval = 8 * 86400
+        let maxBuffer: TimeInterval = 110 * 86400
+
+        // Deduplicate multi-round candidates of the same venue by watchKey (keep earliest valid round)
+        var bestByWatchKey: [String: RelayRecommendation] = [:]
 
         for cand in (conferencePool + specialIssuePool) {
             guard cand.domain == source.domain,
@@ -147,12 +151,11 @@ public enum ResubmissionRelayEngine {
             }
             let gap = ddl.timeIntervalSince(anchorDate)
             guard gap >= minBuffer && gap <= maxBuffer else { continue }
-            // Prefer equal or next-tier CCF venues (A/B for A, A/B/C for B/C)
             if source.rank == .A && cand.rank == .C { continue }
 
             let gapDays = Int((gap / 86400.0).rounded())
             let conciseAbbr = cand.abbr.contains("/") ? "Journal-First" : cand.abbr
-            candidates.append(RelayRecommendation(
+            let rec = RelayRecommendation(
                 id: "relay-\(cand.id)",
                 targetItemID: cand.id,
                 abbr: conciseAbbr,
@@ -160,20 +163,30 @@ public enum ResubmissionRelayEngine {
                 milestoneLabel: cand.milestoneKind.label,
                 gapDaysAfterDecision: gapDays,
                 targetDate: ddl
-            ))
+            )
+            if let existing = bestByWatchKey[cand.watchKey] {
+                if (rec.gapDaysAfterDecision ?? 999) < (existing.gapDaysAfterDecision ?? 999) {
+                    bestByWatchKey[cand.watchKey] = rec
+                }
+            } else {
+                bestByWatchKey[cand.watchKey] = rec
+            }
         }
 
-        candidates.sort { a, b in
+        let candidates = bestByWatchKey.values.sorted { a, b in
             if a.rank != b.rank { return a.rank < b.rank }
             return (a.gapDaysAfterDecision ?? 999) < (b.gapDaysAfterDecision ?? 999)
         }
 
         var topRelays = Array(candidates.prefix(2))
 
-        // Always append 1 top rolling CCF-A/B journal in the same domain as instant zero-wait Journal-First fallback
+        // Always append 1 top rolling CCF-A/B journal in the same domain as instant zero-wait fallback
         if let topJournal = journalPool
             .filter({ $0.domain == source.domain && $0.rank <= .B })
-            .sorted(by: { $0.rank < $1.rank })
+            .sorted(by: { a, b in
+                if a.rank != b.rank { return a.rank < b.rank }
+                return a.abbr < b.abbr
+            })
             .first {
             topRelays.append(RelayRecommendation(
                 id: "relay-j-\(topJournal.id)",
@@ -190,15 +203,34 @@ public enum ResubmissionRelayEngine {
     }
 }
 
-// MARK: - Quick Command Bar Parser ("+ tosem r1 45d" / "+ icse cr 2027-02-10")
+// MARK: - Quick Command Bar Parser ("+ tpami r1 45d" / "+ neurips sub 2027-05-15")
 
 public struct ParsedQuickCommand: Equatable, Sendable {
     public let venueAbbr: String
     public let domain: CCFDomain
     public let rank: CCFRank
     public let stageLabel: String
+    public let eventKind: SubmissionEventKind
     public let deadline: Date
     public let note: String
+
+    public init(
+        venueAbbr: String,
+        domain: CCFDomain,
+        rank: CCFRank,
+        stageLabel: String,
+        eventKind: SubmissionEventKind = .majorRevision,
+        deadline: Date,
+        note: String
+    ) {
+        self.venueAbbr = venueAbbr
+        self.domain = domain
+        self.rank = rank
+        self.stageLabel = stageLabel
+        self.eventKind = eventKind
+        self.deadline = deadline
+        self.note = note
+    }
 
     public var previewDescription: String {
         let f = DateFormatter()
@@ -214,7 +246,7 @@ public enum QuickCommandParser {
         return trimmed.hasPrefix("+") || trimmed.hasPrefix("/")
     }
 
-    /// 解析形如 `+ tosem r1 45d 补RQ3消融实验` 或 `+ tse minor 2027-02-15` 的自然语言快捷指令
+    /// 解析形如 `+ tpami r1 45d 补充消融实验` 或 `+ neurips cr 2027-09-20` 的自然语言快捷指令
     public static func parse(
         _ raw: String,
         venueCatalog: [(abbr: String, domain: CCFDomain, rank: CCFRank)],
@@ -229,15 +261,37 @@ public enum QuickCommandParser {
         guard !tokens.isEmpty else { return nil }
 
         let rawVenue = tokens[0]
-        let matchedVenue = venueCatalog.first {
-            $0.abbr.caseInsensitiveCompare(rawVenue) == .orderedSame ||
-            $0.abbr.lowercased().hasPrefix(rawVenue.lowercased())
+        let rawLower = rawVenue.lowercased()
+
+        // 1. Exact full match FIRST across entire catalog (prevents "IS" from being hijacked by "IST"/"ISSTA")
+        let exactMatch = venueCatalog
+            .filter { $0.abbr.caseInsensitiveCompare(rawVenue) == .orderedSame }
+            .min { $0.rank < $1.rank }
+
+        // 2. Parenthesized alias token match (e.g. "+ emse" -> "ESE (EMSE)", "+ jcscw" -> "CSCW (JCSCW)")
+        let aliasMatch: (abbr: String, domain: CCFDomain, rank: CCFRank)? = exactMatch != nil ? nil : venueCatalog.first { entry in
+            let aliasTokens = entry.abbr
+                .lowercased()
+                .split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "-" && $0 != "&" })
+                .map(String.init)
+            return aliasTokens.contains(rawLower)
         }
+
+        // 3. Prefix match ONLY if neither exact nor alias matched (prefer shorter abbr & higher CCF rank)
+        let prefixMatch: (abbr: String, domain: CCFDomain, rank: CCFRank)? = (exactMatch != nil || aliasMatch != nil) ? nil : venueCatalog
+            .filter { $0.abbr.lowercased().hasPrefix(rawLower) }
+            .min { a, b in
+                if a.rank != b.rank { return a.rank < b.rank }
+                return a.abbr.count < b.abbr.count
+            }
+
+        let matchedVenue = exactMatch ?? aliasMatch ?? prefixMatch
         let finalAbbr = matchedVenue?.abbr ?? rawVenue.uppercased()
-        let finalDomain = matchedVenue?.domain ?? .SE
+        let finalDomain = matchedVenue?.domain ?? .MX
         let finalRank = matchedVenue?.rank ?? .A
 
         var stage = "Major Revision (R1)"
+        var eventKind: SubmissionEventKind = .majorRevision
         var parsedDate: Date?
         var noteParts: [String] = []
 
@@ -245,14 +299,28 @@ public enum QuickCommandParser {
             let lower = token.lowercased()
             if lower == "r1" || lower == "major" || lower == "大修" {
                 stage = "Major Revision (R1)"
+                eventKind = .majorRevision
             } else if lower == "r2" || lower == "minor" || lower == "小修" {
                 stage = "Minor Revision (R2)"
+                eventKind = .minorRevision
             } else if lower == "cr" || lower == "camera" || lower == "camera-ready" || lower == "终稿" {
                 stage = "Camera Ready 终稿"
+                eventKind = .accepted
             } else if lower == "ae" || lower == "artifact" {
                 stage = "Artifact Evaluation"
+                eventKind = .accepted
             } else if lower == "si" || lower == "特刊" {
                 stage = "Journal 特刊投稿"
+                eventKind = .drafting
+            } else if lower == "sub" || lower == "submit" || lower == "draft" || lower == "投稿" || lower == "拟投" {
+                stage = "论文投递截稿"
+                eventKind = .drafting
+            } else if lower == "abs" || lower == "abstract" || lower == "摘要" {
+                stage = "摘要占坑截止"
+                eventKind = .abstractRegistered
+            } else if lower == "reb" || lower == "rebuttal" {
+                stage = "Rebuttal 提交截止"
+                eventKind = .submitted
             } else if parsedDate == nil, let relDate = parseRelativeOffset(lower, from: now) {
                 parsedDate = relDate
             } else if parsedDate == nil, let absDate = DeadlineTimeEngine.parseDeadlineDate(token, timezone: TimeZone.current.identifier) {
@@ -262,13 +330,13 @@ public enum QuickCommandParser {
             }
         }
 
-        // Default to +30 days if user typed "+ tosem r1" before finishing the days token
         let finalDate = parsedDate ?? Calendar.current.date(byAdding: .day, value: 30, to: now) ?? now.addingTimeInterval(30 * 86400)
         return ParsedQuickCommand(
             venueAbbr: finalAbbr,
             domain: finalDomain,
             rank: finalRank,
             stageLabel: stage,
+            eventKind: eventKind,
             deadline: finalDate,
             note: noteParts.joined(separator: " ")
         )

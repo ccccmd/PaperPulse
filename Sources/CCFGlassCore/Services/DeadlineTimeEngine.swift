@@ -2,32 +2,76 @@ import Foundation
 
 public enum DeadlineTimeEngine {
 
-    /// 解析 CCFDDL 时区标识（支持 AoE = UTC-12, UTC, UTC+8, UTC-5 等）
+    private static let timezoneAliases: [String: String] = [
+        "PT": "America/Los_Angeles",
+        "PST": "America/Los_Angeles",
+        "PDT": "America/Los_Angeles",
+        "ET": "America/New_York",
+        "EST": "America/New_York",
+        "EDT": "America/New_York",
+        "CT": "America/Chicago",
+        "CST": "America/Chicago",
+        "CDT": "America/Chicago",
+        "MT": "America/Denver",
+        "MST": "America/Denver",
+        "MDT": "America/Denver",
+        "CET": "Europe/Berlin",
+        "CEST": "Europe/Berlin",
+        "BST": "Europe/London",
+        "JST": "Asia/Tokyo",
+        "KST": "Asia/Seoul"
+    ]
+
+    /// 解析 CCFDDL 时区标识（支持 AoE = UTC-12, PT/ET/CET/JST 等缩写, IANA 时区, UTC±H / UTC±HH:MM / UTC±HHMM）
     public static func parseTimeZone(_ raw: String?) -> TimeZone {
         guard let cleaned = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
               !cleaned.isEmpty else {
             return TimeZone(secondsFromGMT: -12 * 3600)!
         }
-        if cleaned.caseInsensitiveCompare("AoE") == .orderedSame {
+        let upper = cleaned.uppercased()
+        if upper == "AOE" {
             return TimeZone(secondsFromGMT: -12 * 3600)!
         }
-        let upper = cleaned.uppercased()
-        if upper == "UTC" || upper == "GMT" {
+        if upper == "UTC" || upper == "GMT" || upper == "Z" {
             return TimeZone(secondsFromGMT: 0)!
+        }
+        if let mappedIANA = timezoneAliases[upper],
+           let tz = TimeZone(identifier: mappedIANA) {
+            return tz
         }
         if upper.hasPrefix("UTC") || upper.hasPrefix("GMT") {
             let offsetStr = String(upper.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-            if let hours = Double(offsetStr) {
-                let secs = Int((hours * 3600.0).rounded())
+            if offsetStr.isEmpty {
+                return TimeZone(secondsFromGMT: 0)!
+            }
+            // 1. Handle UTC+08:00 / UTC-05:30 style
+            let parts = offsetStr.split(separator: ":")
+            if parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]),
+               abs(h) <= 14, m >= 0, m < 60 {
+                let sign = (h < 0 || offsetStr.hasPrefix("-")) ? -1 : 1
+                let secs = sign * (abs(h) * 3600 + m * 60)
                 if let tz = TimeZone(secondsFromGMT: secs) {
                     return tz
                 }
             }
-            // Handle UTC+08:00 style
-            let parts = offsetStr.split(separator: ":")
-            if parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]) {
-                let sign = h < 0 || offsetStr.hasPrefix("-") ? -1 : 1
-                let secs = sign * (abs(h) * 3600 + m * 60)
+            // 2. Handle UTC+0800 / UTC-0500 compact 4-digit style
+            if offsetStr.count == 5,
+               (offsetStr.hasPrefix("+") || offsetStr.hasPrefix("-")) {
+                let sign = offsetStr.hasPrefix("-") ? -1 : 1
+                let digits = offsetStr.dropFirst()
+                if digits.allSatisfy(\.isNumber),
+                   let h = Int(digits.prefix(2)),
+                   let m = Int(digits.suffix(2)),
+                   h <= 14, m < 60 {
+                    let secs = sign * (h * 3600 + m * 60)
+                    if let tz = TimeZone(secondsFromGMT: secs) {
+                        return tz
+                    }
+                }
+            }
+            // 3. Handle UTC+8 / UTC-12 / UTC+5.5 decimal hours style
+            if let hours = Double(offsetStr), abs(hours) <= 14.0 {
+                let secs = Int((hours * 3600.0).rounded())
                 if let tz = TimeZone(secondsFromGMT: secs) {
                     return tz
                 }
@@ -36,11 +80,26 @@ public enum DeadlineTimeEngine {
         return TimeZone(identifier: cleaned) ?? TimeZone(secondsFromGMT: -12 * 3600)!
     }
 
+    /// 根据当前系统时区动态生成可读时区前缀（处于 UTC+8 时显示“北京时间”，其他时区显示“本地时间 (时区缩写)”）
+    public static func localTimeZoneLabel(for date: Date, localTimeZone: TimeZone = .current) -> String {
+        let offsetSecs = localTimeZone.secondsFromGMT(for: date)
+        if offsetSecs == 8 * 3600 {
+            return "北京时间"
+        }
+        if let abbr = localTimeZone.abbreviation(for: date), !abbr.isEmpty {
+            return "本地时间 (\(abbr))"
+        }
+        let hours = Double(offsetSecs) / 3600.0
+        let sign = hours >= 0 ? "+" : ""
+        return String(format: "本地时间 (UTC%@%.0f)", sign, hours)
+    }
+
     /// 将会议原始时间字符串（例如 "2027-01-11 23:59:59" 或 "2027-01-11"）按会议时区转换为绝对 Date
     public static func parseDeadlineDate(_ raw: String?, timezone: String?) -> Date? {
         guard let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
               !text.isEmpty,
-              text.uppercased() != "TBD" else {
+              text.uppercased() != "TBD",
+              text.uppercased() != "N/A" else {
             return nil
         }
         let tz = parseTimeZone(timezone)
@@ -48,19 +107,20 @@ public enum DeadlineTimeEngine {
         cal.timeZone = tz
 
         let normalized = text.count == 10 ? "\(text) 23:59:59" : text
-        let parts = normalized.split(separator: " ")
+        let parts = normalized.split(whereSeparator: { $0 == " " || $0 == "T" })
         guard parts.count >= 2 else { return nil }
         let dParts = parts[0].split(separator: "-")
         let tParts = parts[1].split(separator: ":")
         guard dParts.count == 3, tParts.count >= 2,
               let year = Int(dParts[0]),
-              let month = Int(dParts[1]),
-              let day = Int(dParts[2]),
-              let hour = Int(tParts[0]),
-              let minute = Int(tParts[1]) else {
+              let month = Int(dParts[1]), (1...12).contains(month),
+              let day = Int(dParts[2]), (1...31).contains(day),
+              let hour = Int(tParts[0]), (0...23).contains(hour),
+              let minute = Int(tParts[1]), (0...59).contains(minute) else {
             return nil
         }
-        let second = tParts.count >= 3 ? (Int(tParts[2]) ?? 59) : 59
+        let rawSec = tParts.count >= 3 ? (Int(tParts[2].prefix(2)) ?? 59) : 59
+        let second = min(59, max(0, rawSec))
 
         var comps = DateComponents()
         comps.year = year
@@ -126,11 +186,13 @@ public enum DeadlineTimeEngine {
         return remaining > 0 && remaining <= 7 * 86400
     }
 
-    /// 是否处于「硬摘要锁 (Hard Abstract Lock)」高危提醒窗口（会议要求先交摘要，且距离摘要截止不足 96 小时）
+    /// 是否处于「硬摘要锁 (Hard Abstract Lock)」高危提醒窗口（会议要求先于全文提前交摘要，且距离摘要截止不足 96 小时）
     public static func hasHardAbstractLockWarning(_ item: TrackedDisplayItem, from now: Date = Date()) -> Bool {
         guard let absStage = item.stages.first(where: { $0.kind == .abstractDeadline }),
               let absDate = absStage.date,
-              item.stages.contains(where: { $0.kind == .paperDeadline }) else {
+              let paperStage = item.stages.first(where: { $0.kind == .paperDeadline }),
+              let paperDate = paperStage.date,
+              absDate < paperDate else {
             return false
         }
         let rem = absDate.timeIntervalSince(now)
@@ -150,7 +212,7 @@ public enum DeadlineTimeEngine {
         return String(format: "%02d:%02d:%02d", hours, mins, secs)
     }
 
-    /// 收起态窄胶囊微缩环形表盘进度（以 30 天为满环基准，越临近越满，返回 0.08 ... 1.0）
+    /// 收起态窄胶囊微缩环形表盘进度（以 30 天为满环基准，越临近越满，返回 0.10 ... 1.0）
     public static func ambientRingProgress(to target: Date, from now: Date = Date()) -> (progress: Double, microText: String) {
         let rem = target.timeIntervalSince(now)
         if rem <= 0 { return (1.0, "0h") }
@@ -162,7 +224,7 @@ public enum DeadlineTimeEngine {
         return (prog, text)
     }
 
-    /// 将全部原始会议列表解析为「投稿截稿监控项」与「Rebuttal / 录用放榜通知监控项」
+    /// 将全部原始会议列表解析为「投稿截稿监控项」与「Rebuttal / 录用放榜通知监控项」（支持同一年多轮次 Cycle 1/2/3 并行展示）
     public static func resolveConferenceItems(
         venues: [RawConferenceVenue],
         acceptanceMap: [String: [AcceptanceYearPoint]],
@@ -176,36 +238,49 @@ public enum DeadlineTimeEngine {
             let rank = CCFRank(rawValue: venue.rank.ccf ?? "N") ?? .N
             guard rank != .N else { continue }
 
-            let accHistory = acceptanceMap[venue.title.uppercased()] ?? []
+            let accHistory = acceptanceMap[venue.normalizedAcceptanceKey]
+                ?? acceptanceMap[venue.title.uppercased()]
+                ?? []
             let sortedConfs = venue.confs.sorted { $0.year < $1.year }
-            // Check recent 3 editions so multi-year overlaps (e.g. 2027 notification + 2027/2028 round) are captured
+            // Check recent 3 editions so multi-year overlaps (e.g. 2027 notification + 2027/2028 submission) are captured
             let candidateConfs = sortedConfs.suffix(3)
 
-            var bestSubmission: TrackedDisplayItem?
-            var bestNotification: TrackedDisplayItem?
+            var venueSubmissions: [TrackedDisplayItem] = []
+            var venueNotifications: [TrackedDisplayItem] = []
+            var seenSubDates = Set<Int>()
+            var seenNotifDates = Set<Int>()
 
             for edition in candidateConfs {
                 guard let timelines = edition.timeline, !timelines.isEmpty else { continue }
                 let tz = edition.timezone
+                let isMultiRound = timelines.count > 1
 
                 for (idx, node) in timelines.enumerated() {
-                    let absDate = parseDeadlineDate(node.abstract_deadline, timezone: tz)
+                    let rawAbsDate = parseDeadlineDate(node.abstract_deadline, timezone: tz)
                     let paperDate = parseDeadlineDate(node.deadline, timezone: tz)
+                    // Avoid duplicate stage if abstract_deadline == deadline
+                    let absDate: Date? = {
+                        if let rawAbsDate, let paperDate, rawAbsDate == paperDate {
+                            return nil
+                        }
+                        return rawAbsDate
+                    }()
                     let rebDate = parseDeadlineDate(node.rebuttal_deadline, timezone: tz)
                     let decDate = parseDeadlineDate(node.decision_deadline, timezone: tz)
 
-                    // 1. Check upcoming submission milestone (Abstract or Full Paper)
+                    let roundNote: String? = {
+                        if let c = node.comment?.trimmingCharacters(in: .whitespacesAndNewlines), !c.isEmpty {
+                            return c
+                        }
+                        return isMultiRound ? "Round \(idx + 1)" : nil
+                    }()
+
+                    // 1. Check upcoming submission milestone (prioritize separate earlier Abstract deadline consistently)
                     let activeSubKind: MilestoneKind?
                     let activeSubDate: Date?
-                    if let absDate, absDate > now, let paperDate, paperDate > now {
-                        // Show abstract deadline first if within 14 days or before abstract closes, while full timeline shows both
-                        if absDate.timeIntervalSince(now) <= 21 * 86400 {
-                            activeSubKind = .abstractDeadline
-                            activeSubDate = absDate
-                        } else {
-                            activeSubKind = .paperDeadline
-                            activeSubDate = paperDate
-                        }
+                    if let absDate, absDate > now, let paperDate, paperDate > now, absDate < paperDate {
+                        activeSubKind = .abstractDeadline
+                        activeSubDate = absDate
                     } else if let paperDate, paperDate > now {
                         activeSubKind = .paperDeadline
                         activeSubDate = paperDate
@@ -218,53 +293,51 @@ public enum DeadlineTimeEngine {
                     }
 
                     if let kind = activeSubKind, let subDate = activeSubDate {
-                        let stages = buildStages(
-                            absDate: absDate,
-                            paperDate: paperDate,
-                            rebDate: rebDate,
-                            decDate: decDate,
-                            activeKind: kind,
-                            now: now
-                        )
-                        let item = TrackedDisplayItem(
-                            id: "conf-sub-\(venue.sub)-\(edition.id)-\(idx)",
-                            watchKey: "conf:\(venue.sub):\(venue.title)",
-                            category: .conferenceSubmission,
-                            abbr: venue.title,
-                            fullName: venue.description ?? venue.title,
-                            yearLabel: "\(edition.year)",
-                            domain: domain,
-                            rank: rank,
-                            coreRank: nonN(venue.rank.core),
-                            thcplRank: nonN(venue.rank.thcpl),
-                            milestoneKind: kind,
-                            roundComment: node.comment,
-                            targetDate: subDate,
-                            rawTimezone: tz ?? "AoE",
-                            place: edition.place,
-                            dateRangeText: edition.date,
-                            link: edition.link ?? "https://ccfddl.com/",
-                            cfpLink: edition.link,
-                            publisher: nil,
-                            journalFirstNote: nil,
-                            cycleNote: nil,
-                            isExtended: (node.comment?.localizedCaseInsensitiveContains("extend") ?? false),
-                            stages: stages,
-                            acceptanceHistory: accHistory,
-                            openSpecialIssues: [],
-                            revisionTask: nil
-                        )
-                        if let currentBest = bestSubmission, let currentTarget = currentBest.targetDate {
-                            if subDate < currentTarget {
-                                bestSubmission = item
-                            }
-                        } else {
-                            bestSubmission = item
+                        let epochKey = Int(subDate.timeIntervalSince1970)
+                        if seenSubDates.insert(epochKey).inserted {
+                            let stages = buildStages(
+                                absDate: absDate,
+                                paperDate: paperDate,
+                                rebDate: rebDate,
+                                decDate: decDate,
+                                activeKind: kind,
+                                now: now
+                            )
+                            let item = TrackedDisplayItem(
+                                id: "conf-sub-\(venue.sub)-\(edition.id)-\(idx)",
+                                watchKey: "conf:\(venue.sub):\(venue.title)",
+                                category: .conferenceSubmission,
+                                abbr: venue.title,
+                                fullName: venue.description ?? venue.title,
+                                yearLabel: "\(edition.year)",
+                                domain: domain,
+                                rank: rank,
+                                coreRank: nonN(venue.rank.core),
+                                thcplRank: nonN(venue.rank.thcpl),
+                                milestoneKind: kind,
+                                roundComment: roundNote,
+                                targetDate: subDate,
+                                rawTimezone: tz ?? "AoE",
+                                place: edition.place,
+                                dateRangeText: edition.date,
+                                link: edition.link ?? "https://ccfddl.com/",
+                                cfpLink: edition.link,
+                                publisher: nil,
+                                journalFirstNote: nil,
+                                cycleNote: nil,
+                                isExtended: (node.comment?.localizedCaseInsensitiveContains("extend") ?? false),
+                                stages: stages,
+                                acceptanceHistory: accHistory,
+                                openSpecialIssues: [],
+                                revisionTask: nil
+                            )
+                            venueSubmissions.append(item)
                         }
                     }
 
-                    // 2. Check Post-Submission Notification / Rebuttal milestone (when paper deadline has passed or rebuttal/decision is upcoming)
-                    let paperPassed = (paperDate == nil) || (paperDate! <= now)
+                    // 2. Post-Submission Rebuttal / Decision Notification (ONLY when an actual submission cutoff exists and has passed!)
+                    let subCutoff = paperDate ?? rawAbsDate
+                    let paperPassed = (subCutoff != nil) && (subCutoff! <= now)
                     let activeNotifKind: MilestoneKind?
                     let activeNotifDate: Date?
                     if let rebDate, rebDate > now, paperPassed {
@@ -279,59 +352,52 @@ public enum DeadlineTimeEngine {
                     }
 
                     if let nKind = activeNotifKind, let nDate = activeNotifDate {
-                        let stages = buildStages(
-                            absDate: absDate,
-                            paperDate: paperDate,
-                            rebDate: rebDate,
-                            decDate: decDate,
-                            activeKind: nKind,
-                            now: now
-                        )
-                        let item = TrackedDisplayItem(
-                            id: "conf-notif-\(venue.sub)-\(edition.id)-\(idx)",
-                            watchKey: "conf:\(venue.sub):\(venue.title)",
-                            category: .notificationAndRebuttal,
-                            abbr: venue.title,
-                            fullName: venue.description ?? venue.title,
-                            yearLabel: "\(edition.year)",
-                            domain: domain,
-                            rank: rank,
-                            coreRank: nonN(venue.rank.core),
-                            thcplRank: nonN(venue.rank.thcpl),
-                            milestoneKind: nKind,
-                            roundComment: node.comment,
-                            targetDate: nDate,
-                            rawTimezone: tz ?? "AoE",
-                            place: edition.place,
-                            dateRangeText: edition.date,
-                            link: edition.link ?? "https://ccfddl.com/",
-                            cfpLink: edition.link,
-                            publisher: nil,
-                            journalFirstNote: nil,
-                            cycleNote: nil,
-                            isExtended: false,
-                            stages: stages,
-                            acceptanceHistory: accHistory,
-                            openSpecialIssues: [],
-                            revisionTask: nil
-                        )
-                        if let currentBest = bestNotification, let currentTarget = currentBest.targetDate {
-                            if nDate < currentTarget {
-                                bestNotification = item
-                            }
-                        } else {
-                            bestNotification = item
+                        let epochKey = Int(nDate.timeIntervalSince1970)
+                        if seenNotifDates.insert(epochKey).inserted {
+                            let stages = buildStages(
+                                absDate: absDate,
+                                paperDate: paperDate,
+                                rebDate: rebDate,
+                                decDate: decDate,
+                                activeKind: nKind,
+                                now: now
+                            )
+                            let item = TrackedDisplayItem(
+                                id: "conf-notif-\(venue.sub)-\(edition.id)-\(idx)",
+                                watchKey: "conf:\(venue.sub):\(venue.title)",
+                                category: .notificationAndRebuttal,
+                                abbr: venue.title,
+                                fullName: venue.description ?? venue.title,
+                                yearLabel: "\(edition.year)",
+                                domain: domain,
+                                rank: rank,
+                                coreRank: nonN(venue.rank.core),
+                                thcplRank: nonN(venue.rank.thcpl),
+                                milestoneKind: nKind,
+                                roundComment: roundNote,
+                                targetDate: nDate,
+                                rawTimezone: tz ?? "AoE",
+                                place: edition.place,
+                                dateRangeText: edition.date,
+                                link: edition.link ?? "https://ccfddl.com/",
+                                cfpLink: edition.link,
+                                publisher: nil,
+                                journalFirstNote: nil,
+                                cycleNote: nil,
+                                isExtended: false,
+                                stages: stages,
+                                acceptanceHistory: accHistory,
+                                openSpecialIssues: [],
+                                revisionTask: nil
+                            )
+                            venueNotifications.append(item)
                         }
                     }
                 }
             }
 
-            if let bestSubmission {
-                submissions.append(bestSubmission)
-            }
-            if let bestNotification {
-                notifications.append(bestNotification)
-            }
+            submissions.append(contentsOf: venueSubmissions)
+            notifications.append(contentsOf: venueNotifications)
         }
 
         submissions.sort { ($0.targetDate ?? .distantFuture) < ($1.targetDate ?? .distantFuture) }

@@ -4,16 +4,25 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+ICON_TMP=""
+cleanup() {
+  if [[ -n "$ICON_TMP" && -d "$ICON_TMP" ]]; then
+    rm -rf "$ICON_TMP"
+  fi
+}
+trap cleanup EXIT
+
 echo "==> [1/4] Building CCFGlass (Release)..."
 swift build -c release --product CCFGlass
 BIN_DIR="$(swift build -c release --show-bin-path)"
 
 APP_DIR="$ROOT_DIR/dist/CCFGlass.app"
+ZIP_PATH="$ROOT_DIR/dist/CCFGlass-macOS-arm64.zip"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RES_DIR="$CONTENTS_DIR/Resources"
 
-rm -rf "$APP_DIR"
+rm -rf "$APP_DIR" "$ZIP_PATH"
 mkdir -p "$MACOS_DIR" "$RES_DIR"
 
 echo "==> [2/4] Generating custom frosted-emerald AppIcon.icns..."
@@ -100,15 +109,16 @@ for sz in 16 32 128 256 512; do
   sips -z $sz2 $sz2 "$ICON_TMP/base1024.png" --out "$ICONSET_DIR/icon_${sz}x${sz}@2x.png" >/dev/null
 done
 iconutil -c icns "$ICONSET_DIR" -o "$RES_DIR/AppIcon.icns"
-rm -rf "$ICON_TMP"
 
 echo "==> [3/4] Assembling dist/CCFGlass.app bundle..."
 cp "$BIN_DIR/CCFGlass" "$MACOS_DIR/CCFGlass"
 chmod +x "$MACOS_DIR/CCFGlass"
 
-if [ -d "$BIN_DIR/CCFGlass_CCFGlassCore.bundle" ]; then
-  cp -R "$BIN_DIR/CCFGlass_CCFGlassCore.bundle" "$RES_DIR/CCFGlass_CCFGlassCore.bundle"
+if [[ ! -d "$BIN_DIR/CCFGlass_CCFGlassCore.bundle" ]]; then
+  echo "ERROR: Missing SwiftPM resource bundle at $BIN_DIR/CCFGlass_CCFGlassCore.bundle" >&2
+  exit 1
 fi
+cp -R "$BIN_DIR/CCFGlass_CCFGlassCore.bundle" "$RES_DIR/CCFGlass_CCFGlassCore.bundle"
 
 cat > "$CONTENTS_DIR/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -132,9 +142,9 @@ cat > "$CONTENTS_DIR/Info.plist" <<'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>2.1.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>21</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -149,9 +159,12 @@ cat > "$CONTENTS_DIR/Info.plist" <<'EOF'
 </plist>
 EOF
 
-echo "==> [4/4] Ad-hoc code signing CCFGlass.app..."
-codesign --force --deep --sign - "$APP_DIR"
-codesign --verify --verbose=2 "$APP_DIR"
+echo "==> [4/4] Ad-hoc inside-out code signing & archiving CCFGlass.app..."
+codesign --force --sign - "$MACOS_DIR/CCFGlass"
+codesign --force --sign - "$APP_DIR"
+codesign --verify --deep --strict --verbose=2 "$APP_DIR"
 
-echo "==> Build succeeded: $APP_DIR"
-du -sh "$APP_DIR"
+ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$ZIP_PATH"
+
+echo "==> Build succeeded: $APP_DIR (Archive: $ZIP_PATH)"
+du -sh "$APP_DIR" "$ZIP_PATH"

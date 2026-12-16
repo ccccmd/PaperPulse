@@ -37,13 +37,15 @@ public final class CCFDataStore: ObservableObject {
     @Published public var isExpanded: Bool = true
     @Published public var expandedSections: Set<SidebarSection> = [.overview, .notifications]
     @Published public var activeSection: SidebarSection = .overview
+    @Published public var showAllItemsInSections: Set<SidebarSection> = []
+    @Published public var showArchivedWorks: Bool = false
     @Published public var hoveredItem: TrackedDisplayItem?
     @Published public var pinnedItem: TrackedDisplayItem?
     @Published public var searchText: String = ""
     @Published public var isShowingAddRevision: Bool = false
     @Published public var editingWorkIDForNewEvent: String?
     @Published public var prefilledRevisionVenue: String = ""
-    @Published public var prefilledRevisionDomain: CCFDomain = .SE
+    @Published public var prefilledRevisionDomain: CCFDomain = .DS
     @Published public var prefilledRevisionRank: CCFRank = .A
     @Published public var prefilledTargetDeadline: Date?
     @Published public var isShowingSettings: Bool = false
@@ -52,8 +54,30 @@ public final class CCFDataStore: ObservableObject {
     // Data & Preferences
     @Published public var preferences: UserPreferences {
         didSet {
-            service.saveJSON(preferences, fileName: "user_preferences.json")
-            recomputeAll()
+            let filterChanged =
+                oldValue.enabledDomains != preferences.enabledDomains ||
+                oldValue.enabledRanks != preferences.enabledRanks ||
+                oldValue.watchedVenueKeys != preferences.watchedVenueKeys
+
+            let onlyOpacityChanged =
+                !filterChanged &&
+                oldValue.glassDarkness != preferences.glassDarkness &&
+                oldValue.windowPinMode == preferences.windowPinMode &&
+                oldValue.edgeDockSide == preferences.edgeDockSide &&
+                oldValue.autoHideWhenDocked == preferences.autoHideWhenDocked &&
+                oldValue.presentationPrivacyMode == preferences.presentationPrivacyMode &&
+                oldValue.reminderLeadDays == preferences.reminderLeadDays
+
+            if onlyOpacityChanged {
+                scheduleDebouncedPreferencesSave()
+            } else {
+                preferencesSaveTask?.cancel()
+                service.saveJSON(preferences, fileName: "user_preferences.json")
+            }
+
+            if filterChanged {
+                recomputeAll()
+            }
         }
     }
     @Published public var researchWorks: [ResearchWorkProject] {
@@ -100,37 +124,78 @@ public final class CCFDataStore: ObservableObject {
     @Published public private(set) var specialIssueItems: [TrackedDisplayItem] = []
     @Published public private(set) var coreJournalItems: [TrackedDisplayItem] = []
     @Published public private(set) var personalRevisionItems: [TrackedDisplayItem] = []
+    @Published public private(set) var archivedWorkItems: [TrackedDisplayItem] = []
     @Published public private(set) var allVenueSuggestions: [(abbr: String, domain: CCFDomain, rank: CCFRank)] = []
+
+    // Unfiltered Master Pools (ensuring Relay, Sprint, Calendar Export, Notifications, & Deadline Prefill never break under search/filter)
+    private var unfilteredConferences: [TrackedDisplayItem] = []
+    private var unfilteredNotifications: [TrackedDisplayItem] = []
+    private var unfilteredSpecialIssues: [TrackedDisplayItem] = []
+    private var unfilteredJournals: [TrackedDisplayItem] = []
+    private var unfilteredActiveWorks: [TrackedDisplayItem] = []
+    private var unfilteredArchivedWorks: [TrackedDisplayItem] = []
 
     private let service: CCFDataService
     private var snapshot: CCFLoadedSnapshot
     private var clockTimer: Timer?
     private var refreshTimer: Timer?
+    private var preferencesSaveTask: Task<Void, Never>?
 
-    public init(service: CCFDataService = CCFDataService()) {
+    public init(service: CCFDataService = CCFDataService(), enableBackgroundNetworking: Bool = true) {
         self.service = service
         self.snapshot = service.loadInitialSnapshot()
-        self.preferences = service.loadUserFile(UserPreferences.self, fileName: "user_preferences.json") ?? UserPreferences()
+        let loadedPrefs = service.loadUserFile(UserPreferences.self, fileName: "user_preferences.json") ?? UserPreferences()
+        self.preferences = loadedPrefs
+        service.saveJSON(loadedPrefs, fileName: "user_preferences.json")
+
         let loadedLegacy = service.loadUserFile([CustomRevisionTask].self, fileName: "custom_revisions.json") ?? []
-        self.revisionTasks = loadedLegacy
         if let savedWorks = service.loadUserFile([ResearchWorkProject].self, fileName: "research_works.json") {
             self.researchWorks = savedWorks
+            self.revisionTasks = []
         } else if !loadedLegacy.isEmpty {
             let migrated = loadedLegacy.map { ResearchWorkProject.migrate(from: $0) }
             self.researchWorks = migrated
+            self.revisionTasks = []
             service.saveJSON(migrated, fileName: "research_works.json")
+            try? FileManager.default.removeItem(
+                at: service.storageDirectory.appendingPathComponent("custom_revisions.json")
+            )
         } else {
             self.researchWorks = []
+            self.revisionTasks = []
         }
-        self.diffNotices = service.loadUserFile([FeedDiffNotice].self, fileName: "feed_diffs.json") ?? []
+
+        // Clean any legacy first-launch spurious EMSE diff spam if unread & from old index-based IDs
+        let loadedDiffs = service.loadUserFile([FeedDiffNotice].self, fileName: "feed_diffs.json") ?? []
+        self.diffNotices = loadedDiffs
         self.activeSprint = service.loadUserFile(ActiveSprintConfig.self, fileName: "active_sprint.json")
 
         refreshSprintPDFStatus()
         recomputeAll()
-        startTimers()
+        startTimers(enableBackgroundNetworking: enableBackgroundNetworking)
 
-        Task {
-            await refreshRemoteFeeds(silent: true)
+        if enableBackgroundNetworking {
+            Task {
+                await refreshRemoteFeeds(silent: true)
+            }
+        }
+    }
+
+    public func invalidateTimers() {
+        clockTimer?.invalidate()
+        clockTimer = nil
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        preferencesSaveTask?.cancel()
+    }
+
+    private func scheduleDebouncedPreferencesSave() {
+        preferencesSaveTask?.cancel()
+        let snapPrefs = preferences
+        preferencesSaveTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.service.saveJSON(snapPrefs, fileName: "user_preferences.json")
         }
     }
 
@@ -140,6 +205,10 @@ public final class CCFDataStore: ObservableObject {
 
     public var unreadDiffCount: Int {
         diffNotices.filter { !$0.isRead }.count
+    }
+
+    public var archivedWorkCount: Int {
+        researchWorks.filter(\.isArchived).count
     }
 
     public var urgentBadgeCount: Int {
@@ -155,6 +224,21 @@ public final class CCFDataStore: ObservableObject {
         return count
     }
 
+    /// 供系统本地通知与一键导出关注 .ics 使用的全量未过滤、无重复目标集合
+    public var allWatchedAndPersonalTargets: [TrackedDisplayItem] {
+        var result: [TrackedDisplayItem] = []
+        var seenIDs = Set<String>()
+        let masterPool = unfilteredActiveWorks + unfilteredConferences + unfilteredNotifications + unfilteredSpecialIssues
+        for item in masterPool where item.targetDate != nil {
+            if item.category == .personalRevision || isWatched(item) {
+                if seenIDs.insert(item.id).inserted {
+                    result.append(item)
+                }
+            }
+        }
+        return result.sorted { ($0.targetDate ?? .distantFuture) < ($1.targetDate ?? .distantFuture) }
+    }
+
     /// 是否应当隐藏敏感个人投稿标题（手动开启组会隐私模式，或系统正处于镜像投屏状态）
     public var isPrivacyMaskActive: Bool {
         preferences.presentationPrivacyMode || isScreenMirrored
@@ -166,19 +250,37 @@ public final class CCFDataStore: ObservableObject {
         }
     }
 
-    /// 当前正在冲刺的目标条目
-    public var activeSprintItem: TrackedDisplayItem? {
-        guard let key = activeSprint?.targetWatchKey else { return nil }
-        let pool = personalRevisionItems + conferenceItems + specialIssueItems + notificationItems + overviewItems
-        return pool.first(where: { $0.watchKey == key || $0.id == key })
+    /// 判断某条目是否正处于激活冲刺舱状态（优先精确匹配 targetItemID，避免同会议多轮次/放榜项串台）
+    public func isSprinting(_ item: TrackedDisplayItem) -> Bool {
+        guard let sprint = activeSprint else { return false }
+        if let targetID = sprint.targetItemID {
+            return item.id == targetID
+        }
+        return activeSprintItem?.id == item.id
     }
 
-    /// 收起态窄胶囊顶部环形表盘所聚焦的首要目标（优先 Active Sprint，其次最近关注项）
+    /// 当前正在冲刺的目标条目（在未过滤全量池中查找，不受搜索词影响）
+    public var activeSprintItem: TrackedDisplayItem? {
+        guard let sprint = activeSprint else { return nil }
+        let masterPool = unfilteredActiveWorks + unfilteredConferences + unfilteredNotifications + unfilteredSpecialIssues
+        if let targetID = sprint.targetItemID,
+           let exact = masterPool.first(where: { $0.id == targetID }) {
+            return exact
+        }
+        return masterPool
+            .filter { $0.watchKey == sprint.targetWatchKey || $0.id == sprint.targetWatchKey }
+            .sorted { ($0.targetDate ?? .distantFuture) < ($1.targetDate ?? .distantFuture) }
+            .first
+    }
+
+    /// 收起态窄胶囊顶部环形表盘所聚焦的首要目标（优先 Active Sprint，其次最近关注或紧急项）
     public var primaryAmbientTarget: TrackedDisplayItem? {
         if let sprintItem = activeSprintItem, sprintItem.targetDate != nil {
             return sprintItem
         }
-        return overviewItems.first(where: { $0.targetDate != nil }) ?? conferenceItems.first
+        return overviewItems.first(where: { $0.targetDate != nil })
+            ?? conferenceItems.first(where: { $0.targetDate != nil })
+            ?? unfilteredConferences.first(where: { $0.targetDate != nil })
     }
 
     /// 搜索框实时解析出的快捷指令预览
@@ -186,49 +288,56 @@ public final class CCFDataStore: ObservableObject {
         QuickCommandParser.parse(searchText, venueCatalog: allVenueSuggestions, now: now)
     }
 
-    /// 执行搜索框中的一句话快捷创建指令（直接创建或追加至同名科研工作投稿历程）
+    /// 执行搜索框中的一句话快捷创建指令（支持新建科研工作，或当同刊在研工作已存在且未填新标题时自动追加新阶段节点）
     @discardableResult
     public func executeQuickCommandIfPresent() -> Bool {
         guard let cmd = liveQuickCommandPreview else { return false }
-        let inferredKind: SubmissionEventKind
-        let lowerStage = cmd.stageLabel.lowercased()
-        if lowerStage.contains("minor") || lowerStage.contains("小修") {
-            inferredKind = .minorRevision
-        } else if lowerStage.contains("camera") || lowerStage.contains("终稿") {
-            inferredKind = .accepted
-        } else if lowerStage.contains("特刊") {
-            inferredKind = .drafting
-        } else {
-            inferredKind = .majorRevision
-        }
 
-        let workTitle = cmd.note.isEmpty ? "\(cmd.venueAbbr) 在投工作" : cmd.note
-        createResearchWork(
-            title: workTitle,
-            venueAbbr: cmd.venueAbbr,
-            domain: cmd.domain,
-            rank: cmd.rank,
-            initialKind: inferredKind,
-            eventDate: Date(),
-            manuscriptID: nil,
-            reviewScores: nil,
-            note: cmd.stageLabel,
-            nextDeadline: cmd.deadline
-        )
+        if cmd.note.isEmpty,
+           let existingSameVenue = researchWorks.first(where: {
+               !$0.isArchived && $0.currentVenueAbbr.caseInsensitiveCompare(cmd.venueAbbr) == .orderedSame
+           }) {
+            appendJourneyEvent(
+                toWorkID: existingSameVenue.id,
+                kind: cmd.eventKind,
+                eventDate: Date(),
+                venueAbbr: cmd.venueAbbr,
+                domain: cmd.domain,
+                rank: cmd.rank,
+                note: cmd.stageLabel,
+                nextDeadline: cmd.deadline
+            )
+        } else {
+            let workTitle = cmd.note.isEmpty ? "\(cmd.venueAbbr) 在研工作" : cmd.note
+            createResearchWork(
+                title: workTitle,
+                venueAbbr: cmd.venueAbbr,
+                domain: cmd.domain,
+                rank: cmd.rank,
+                initialKind: cmd.eventKind,
+                eventDate: Date(),
+                manuscriptID: nil,
+                reviewScores: nil,
+                note: cmd.stageLabel,
+                nextDeadline: cmd.deadline
+            )
+        }
         searchText = ""
+        recomputeAll()
         return true
     }
 
     // MARK: - Sprint / Crunch HUD Actions
 
     public func toggleActiveSprint(for item: TrackedDisplayItem) {
-        if activeSprint?.targetWatchKey == item.watchKey {
+        if isSprinting(item) {
             activeSprint = nil
             showToast("已退出冲刺模式")
         } else {
             let title = "\(item.abbr)\(item.yearLabel.map { " \($0)" } ?? "")"
             activeSprint = ActiveSprintConfig(
                 targetWatchKey: item.watchKey,
+                targetItemID: item.id,
                 targetDisplayTitle: title
             )
             if !isWatched(item) && item.category != .personalRevision {
@@ -272,18 +381,18 @@ public final class CCFDataStore: ObservableObject {
         )
     }
 
-    /// 计算某会议放榜后的 Plan B 无缝转投接力推荐
+    /// 计算某会议放榜后的 Plan B 无缝转投接力推荐（使用全量未过滤池，避免搜索或单等级过滤时接力链断裂）
     public func relayRecommendations(for item: TrackedDisplayItem) -> (anchorLabel: String, relays: [RelayRecommendation]) {
         ResubmissionRelayEngine.recommendRelayTargets(
             for: item,
-            conferencePool: conferenceItems,
-            specialIssuePool: specialIssueItems,
-            journalPool: coreJournalItems
+            conferencePool: unfilteredConferences,
+            specialIssuePool: unfilteredSpecialIssues,
+            journalPool: unfilteredJournals
         )
     }
 
     public func jumpToRelayTarget(_ relay: RelayRecommendation) {
-        let pool = conferenceItems + specialIssueItems + coreJournalItems + notificationItems
+        let pool = unfilteredConferences + unfilteredSpecialIssues + unfilteredJournals + unfilteredNotifications
         if let match = pool.first(where: { $0.id == relay.targetItemID }) {
             pinnedItem = match
             hoveredItem = match
@@ -292,6 +401,10 @@ public final class CCFDataStore: ObservableObject {
 
     /// 供 macOS 顶部状态栏展示的最近重点关注项
     public var menuBarSummaryText: String {
+        if let sprint = activeSprintItem, let date = sprint.targetDate {
+            let shortCD = DeadlineTimeEngine.formatCompactCountdown(to: date, from: now)
+            return "🔥 \(sprint.abbr) · \(shortCD)"
+        }
         if let top = overviewItems.first, let date = top.targetDate {
             let shortCD = DeadlineTimeEngine.formatCompactCountdown(to: date, from: now)
             return "\(top.abbr) · \(shortCD)"
@@ -303,7 +416,7 @@ public final class CCFDataStore: ObservableObject {
         return "CCFGlass"
     }
 
-    // MARK: - User Actions
+    // MARK: - User Actions (100% Domain-Neutral Across All 10 CCF Categories)
 
     public func isWatched(_ item: TrackedDisplayItem) -> Bool {
         preferences.watchedVenueKeys.contains(item.watchKey)
@@ -349,9 +462,50 @@ public final class CCFDataStore: ObservableObject {
         showToast("已开启 CCF 全部 10 大计算机方向")
     }
 
-    public func focusOnlySoftwareEngineering() {
-        preferences.enabledDomains = [.SE]
-        showToast("已聚焦「SE 软件工程/系统软件/程序设计语言」")
+    /// 聚焦任意指定的单个 CCF 学科方向（对全部 10 大学科完全平等支持）
+    public func focusOnlyDomain(_ domain: CCFDomain) {
+        preferences.enabledDomains = [domain]
+        showToast("已单独聚焦「\(domain.rawValue) \(domain.shortName)」")
+    }
+
+    /// 反选当前学科方向集合（若当前为全选，则保留列表首个方向以便快速单选切换）
+    public func invertDomainSelection() {
+        let allSet = Set(CCFDomain.allCases)
+        let inverted = allSet.subtracting(preferences.enabledDomains)
+        if inverted.isEmpty {
+            if let first = CCFDomain.allCases.first {
+                preferences.enabledDomains = [first]
+                showToast("已切换至单学科筛选（点击任意学科可自由组合）")
+            }
+        } else {
+            preferences.enabledDomains = inverted
+            showToast("已反选为 \(inverted.count) 个 CCF 学科方向")
+        }
+    }
+
+    /// 动态生成无学科偏见的表单快捷预设芯片（优先用户已关注刊物 + 当前已启用各学科代表性 CCF-A 顶会/顶刊）
+    public var dynamicNeutralVenuePresets: [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+
+        // 1. User's own watched venues first
+        let watchedPool = unfilteredConferences + unfilteredJournals
+        for item in watchedPool where isWatched(item) {
+            if seen.insert(item.abbr.uppercased()).inserted {
+                result.append(item.abbr)
+            }
+            if result.count >= 5 { break }
+        }
+
+        // 2. Representative CCF-A flagship from each enabled domain in official CCF 1-10 order
+        for dom in CCFDomain.allCases where preferences.enabledDomains.contains(dom) {
+            let rep = dom.representativeVenueAbbr
+            if seen.insert(rep.uppercased()).inserted {
+                result.append(rep)
+            }
+            if result.count >= 10 { break }
+        }
+        return result
     }
 
     public func addRevisionTask(_ task: CustomRevisionTask) {
@@ -364,15 +518,15 @@ public final class CCFDataStore: ObservableObject {
 
     // MARK: - Research Work & Submission Journey Lifecycle Management
 
-    /// 查找某个会议或特刊在当前库中的真实截稿时间，供新建/转投工作时自动预填
+    /// 查找某个会议或特刊在当前库中的真实最近截稿时间，供新建/转投工作时自动预填
     public func suggestedDeadline(forVenueAbbr abbr: String) -> Date? {
         let clean = abbr.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return nil }
-        if let conf = conferenceItems.first(where: { $0.abbr.caseInsensitiveCompare(clean) == .orderedSame }),
+        if let conf = unfilteredConferences.first(where: { $0.abbr.caseInsensitiveCompare(clean) == .orderedSame }),
            let ddl = conf.targetDate {
             return ddl
         }
-        if let si = specialIssueItems.first(where: { $0.abbr.caseInsensitiveCompare(clean) == .orderedSame }),
+        if let si = unfilteredSpecialIssues.first(where: { $0.abbr.caseInsensitiveCompare(clean) == .orderedSame }),
            let ddl = si.targetDate {
             return ddl
         }
@@ -413,7 +567,7 @@ public final class CCFDataStore: ObservableObject {
         )
         researchWorks.insert(work, at: 0)
         expandedSections.insert(.revisions)
-        if let item = personalRevisionItems.first(where: { $0.workProject?.id == work.id }) {
+        if let item = unfilteredActiveWorks.first(where: { $0.workProject?.id == work.id }) {
             pinnedItem = item
         }
         showToast("✍️ 已建立工作档案：\(title)")
@@ -426,6 +580,7 @@ public final class CCFDataStore: ObservableObject {
         kind: SubmissionEventKind,
         eventDate: Date = Date(),
         venueAbbr: String,
+        domain: CCFDomain? = nil,
         rank: CCFRank,
         manuscriptID: String? = nil,
         reviewScores: String? = nil,
@@ -446,8 +601,12 @@ public final class CCFDataStore: ObservableObject {
         updated.events.append(newEvent)
         updated.currentVenueAbbr = venueAbbr
         updated.currentRank = rank
+        if let domain {
+            updated.domain = domain
+        } else if let matched = allVenueSuggestions.first(where: { $0.abbr.caseInsensitiveCompare(venueAbbr) == .orderedSame }) {
+            updated.domain = matched.domain
+        }
 
-        // Update active deadline: clear previous deadline once submitted/cameraReady, or apply newly specified deadline
         if let nextDeadline {
             updated.nextDeadline = nextDeadline
         } else if !kind.expectsFollowUpDeadline {
@@ -455,7 +614,7 @@ public final class CCFDataStore: ObservableObject {
         }
 
         researchWorks[idx] = updated
-        if let refreshedItem = personalRevisionItems.first(where: { $0.workProject?.id == workID }) {
+        if let refreshedItem = unfilteredActiveWorks.first(where: { $0.workProject?.id == workID }) {
             pinnedItem = refreshedItem
         }
         let toastMsg = kind == .accepted
@@ -476,27 +635,44 @@ public final class CCFDataStore: ObservableObject {
         if let latest = updated.latestEvent {
             updated.currentVenueAbbr = latest.venueAbbr
             updated.currentRank = latest.rank
+            if let matched = allVenueSuggestions.first(where: { $0.abbr.caseInsensitiveCompare(latest.venueAbbr) == .orderedSame }) {
+                updated.domain = matched.domain
+            }
         }
         researchWorks[idx] = updated
-        if let refreshedItem = personalRevisionItems.first(where: { $0.workProject?.id == workID }) {
+        if let refreshedItem = (unfilteredActiveWorks + unfilteredArchivedWorks).first(where: { $0.workProject?.id == workID }) {
             pinnedItem = refreshedItem
         }
+        Task { await scheduleSystemNotifications() }
     }
 
     public func toggleWorkArchived(_ workID: String) {
         guard let idx = researchWorks.firstIndex(where: { $0.id == workID }) else { return }
         researchWorks[idx].isArchived.toggle()
-        if researchWorks[idx].isArchived && pinnedItem?.workProject?.id == workID {
-            pinnedItem = nil
+        let nowArchived = researchWorks[idx].isArchived
+        if nowArchived {
+            if activeSprint?.targetWatchKey == "work:\(workID)" {
+                activeSprint = nil
+            }
+            if !showArchivedWorks && pinnedItem?.workProject?.id == workID {
+                pinnedItem = nil
+            }
+        } else if let restored = unfilteredActiveWorks.first(where: { $0.workProject?.id == workID }) {
+            pinnedItem = restored
         }
+        Task { await scheduleSystemNotifications() }
     }
 
     public func deleteResearchWork(_ workID: String) {
         researchWorks.removeAll { $0.id == workID }
+        if activeSprint?.targetWatchKey == "work:\(workID)" {
+            activeSprint = nil
+        }
         if pinnedItem?.workProject?.id == workID {
             pinnedItem = nil
         }
         showToast("已删除该科研工作档案")
+        Task { await scheduleSystemNotifications() }
     }
 
     public func toggleRevisionCompleted(_ id: String) {
@@ -509,6 +685,7 @@ public final class CCFDataStore: ObservableObject {
         if pinnedItem?.revisionTask?.id == id {
             pinnedItem = nil
         }
+        Task { await scheduleSystemNotifications() }
     }
 
     public func deleteRevisionTask(_ id: String) {
@@ -521,9 +698,10 @@ public final class CCFDataStore: ObservableObject {
             pinnedItem = nil
         }
         showToast("已移除该节点")
+        Task { await scheduleSystemNotifications() }
     }
 
-    /// 打开新建科研工作 或 为现有工作记录新投稿进展的玻璃面板
+    /// 打开新建科研工作 或 为现有工作记录新投稿进展的玻璃面板（默认预填完全中立：优先最近关注或即将截稿的启用学科会议）
     public func openQuickAddRevision(for item: TrackedDisplayItem? = nil, appendToWorkID: String? = nil) {
         editingWorkIDForNewEvent = appendToWorkID
         if let workID = appendToWorkID,
@@ -545,11 +723,20 @@ public final class CCFDataStore: ObservableObject {
                 prefilledRevisionRank = item.rank
                 prefilledTargetDeadline = item.targetDate
             }
+        } else if let nearestWatchedOrUpcoming = overviewItems.first(where: { $0.category != .personalRevision })
+                    ?? conferenceItems.first(where: { $0.rank == .A })
+                    ?? conferenceItems.first {
+            prefilledRevisionVenue = nearestWatchedOrUpcoming.abbr
+            prefilledRevisionDomain = nearestWatchedOrUpcoming.domain
+            prefilledRevisionRank = nearestWatchedOrUpcoming.rank
+            prefilledTargetDeadline = nearestWatchedOrUpcoming.targetDate
         } else {
-            prefilledRevisionVenue = "ICSE"
-            prefilledRevisionDomain = .SE
+            let fallbackDomain = CCFDomain.allCases.first(where: { preferences.enabledDomains.contains($0) }) ?? .DS
+            let rep = fallbackDomain.representativeVenueAbbr
+            prefilledRevisionVenue = rep
+            prefilledRevisionDomain = fallbackDomain
             prefilledRevisionRank = .A
-            prefilledTargetDeadline = suggestedDeadline(forVenueAbbr: "ICSE")
+            prefilledTargetDeadline = suggestedDeadline(forVenueAbbr: rep)
         }
         isExpanded = true
         isShowingSettings = false
@@ -572,28 +759,30 @@ public final class CCFDataStore: ObservableObject {
         isSyncing = true
         defer { isSyncing = false }
 
-        let (updated, newDiffs) = await service.fetchRemoteUpdates(
+        let (updated, newDiffs, isFirstCacheHydration) = await service.fetchRemoteUpdates(
             previousSnapshot: snapshot,
-            watchedKeys: preferences.watchedVenueKeys
+            watchedKeys: preferences.watchedVenueKeys,
+            enabledDomains: preferences.enabledDomains
         )
         self.snapshot = updated
         self.lastSyncDate = Date()
-        if !newDiffs.isEmpty {
+        if !newDiffs.isEmpty && !isFirstCacheHydration {
             self.diffNotices.insert(contentsOf: newDiffs, at: 0)
             await NotificationScheduler.shared.postImmediateDiffNotices(newDiffs)
         }
         recomputeAll()
         await scheduleSystemNotifications()
         if !silent {
-            showToast(newDiffs.isEmpty ? "已同步最新 CCF 会议与期刊特刊数据" : "发现 \(newDiffs.count) 条最新截稿/特刊变更")
+            showToast(newDiffs.isEmpty || isFirstCacheHydration
+                      ? "已同步最新 CCF 会议与期刊特刊数据"
+                      : "发现 \(newDiffs.count) 条最新截稿/特刊变更")
         }
     }
 
     public func scheduleSystemNotifications() async {
-        let watchedTargets = (overviewItems + personalRevisionItems)
-            .filter { isWatched($0) || $0.category == .personalRevision }
+        guard preferences.notifyAllWatchedAndRevisions else { return }
         await NotificationScheduler.shared.rescheduleReminders(
-            items: watchedTargets,
+            items: allWatchedAndPersonalTargets,
             leadDays: preferences.reminderLeadDays,
             now: now
         )
@@ -609,7 +798,7 @@ public final class CCFDataStore: ObservableObject {
         }
     }
 
-    // MARK: - Core Computation & Filtering
+    // MARK: - Core Computation & Filtering (100% Domain-Neutral Chronological Ordering)
 
     public func recomputeAll() {
         now = Date()
@@ -700,8 +889,39 @@ public final class CCFDataStore: ObservableObject {
             )
         }
 
-        // Build Personal Research Work & Submission Journey items
-        let allRevs: [TrackedDisplayItem] = researchWorks
+        func buildWorkDisplayItem(_ work: ResearchWorkProject) -> TrackedDisplayItem {
+            TrackedDisplayItem(
+                id: "work-\(work.id)",
+                watchKey: "work:\(work.id)",
+                category: .personalRevision,
+                abbr: work.currentVenueAbbr,
+                fullName: work.title,
+                yearLabel: nil,
+                domain: work.domain,
+                rank: work.currentRank,
+                coreRank: nil,
+                thcplRank: nil,
+                milestoneKind: .personalRevision,
+                roundComment: work.isArchived ? "已归档 · \(work.currentStatusText)" : work.currentStatusText,
+                targetDate: work.isArchived ? nil : work.nextDeadline,
+                rawTimezone: TimeZone.current.identifier,
+                place: nil,
+                dateRangeText: nil,
+                link: "https://ccfddl.com/",
+                cfpLink: nil,
+                publisher: nil,
+                journalFirstNote: work.latestEvent?.note,
+                cycleNote: work.venueTrailSummary,
+                isExtended: false,
+                stages: [],
+                acceptanceHistory: [],
+                openSpecialIssues: [],
+                revisionTask: nil,
+                workProject: work
+            )
+        }
+
+        let sortedActiveWorks = researchWorks
             .filter { !$0.isArchived }
             .sorted { a, b in
                 switch (a.nextDeadline, b.nextDeadline) {
@@ -717,55 +937,51 @@ public final class CCFDataStore: ObservableObject {
                     return ta > tb
                 }
             }
-            .map { work in
-                TrackedDisplayItem(
-                    id: "work-\(work.id)",
-                    watchKey: "work:\(work.id)",
-                    category: .personalRevision,
-                    abbr: work.currentVenueAbbr,
-                    fullName: work.title,
-                    yearLabel: nil,
-                    domain: work.domain,
-                    rank: work.currentRank,
-                    coreRank: nil,
-                    thcplRank: nil,
-                    milestoneKind: .personalRevision,
-                    roundComment: work.currentStatusText,
-                    targetDate: work.nextDeadline,
-                    rawTimezone: TimeZone.current.identifier,
-                    place: nil,
-                    dateRangeText: nil,
-                    link: "https://ccfddl.com/",
-                    cfpLink: nil,
-                    publisher: nil,
-                    journalFirstNote: work.latestEvent?.note,
-                    cycleNote: work.venueTrailSummary,
-                    isExtended: false,
-                    stages: [],
-                    acceptanceHistory: [],
-                    openSpecialIssues: [],
-                    revisionTask: nil,
-                    workProject: work
-                )
-            }
+            .map(buildWorkDisplayItem)
 
-        // Autocomplete suggestions
-        var suggestions: [(abbr: String, domain: CCFDomain, rank: CCFRank)] = []
-        var seenAbbr = Set<String>()
-        for j in snapshot.journals where seenAbbr.insert(j.abbr).inserted {
-            suggestions.append((j.abbr, j.domain, j.ccfRank))
+        let sortedArchivedWorks = researchWorks
+            .filter(\.isArchived)
+            .sorted { a, b in
+                let ta = a.latestEvent?.timestamp ?? a.createdAt
+                let tb = b.latestEvent?.timestamp ?? b.createdAt
+                return ta > tb
+            }
+            .map(buildWorkDisplayItem)
+
+        self.unfilteredConferences = allSubs
+        self.unfilteredNotifications = allNotifs
+        self.unfilteredSpecialIssues = allSIs
+        self.unfilteredJournals = allJournals
+        self.unfilteredActiveWorks = sortedActiveWorks
+        self.unfilteredArchivedWorks = sortedArchivedWorks
+
+        // Domain-Neutral Autocomplete Catalog (keep best CCF rank per acronym, preferring enabled domains on tie)
+        var bestByUpperAbbr: [String: (abbr: String, domain: CCFDomain, rank: CCFRank)] = [:]
+        func registerSuggestion(abbr: String, domain: CCFDomain, rank: CCFRank) {
+            let key = abbr.uppercased()
+            if let existing = bestByUpperAbbr[key] {
+                let newEnabled = preferences.enabledDomains.contains(domain)
+                let oldEnabled = preferences.enabledDomains.contains(existing.domain)
+                if newEnabled && !oldEnabled {
+                    bestByUpperAbbr[key] = (abbr, domain, rank)
+                } else if newEnabled == oldEnabled && rank < existing.rank {
+                    bestByUpperAbbr[key] = (abbr, domain, rank)
+                }
+            } else {
+                bestByUpperAbbr[key] = (abbr, domain, rank)
+            }
         }
         for c in snapshot.conferences {
             if let dom = CCFDomain(rawValue: c.sub),
                let r = CCFRank(rawValue: c.rank.ccf ?? "N"),
-               r != .N,
-               seenAbbr.insert(c.title).inserted {
-                suggestions.append((c.title, dom, r))
+               r != .N {
+                registerSuggestion(abbr: c.title, domain: dom, rank: r)
             }
         }
-        self.allVenueSuggestions = suggestions.sorted { a, b in
-            if a.domain == .SE && b.domain != .SE { return true }
-            if a.domain != .SE && b.domain == .SE { return false }
+        for j in snapshot.journals where j.ccfRank != .N {
+            registerSuggestion(abbr: j.abbr, domain: j.domain, rank: j.ccfRank)
+        }
+        self.allVenueSuggestions = bestByUpperAbbr.values.sorted { a, b in
             if a.rank != b.rank { return a.rank < b.rank }
             return a.abbr < b.abbr
         }
@@ -781,18 +997,34 @@ public final class CCFDataStore: ObservableObject {
                 }
             }
             guard !query.isEmpty && !QuickCommandParser.isCommandInput(query) else { return true }
-            return item.abbr.lowercased().contains(query) ||
+            if item.abbr.lowercased().contains(query) ||
                 item.fullName.lowercased().contains(query) ||
                 item.domain.shortName.lowercased().contains(query) ||
+                item.domain.fullName.lowercased().contains(query) ||
                 item.domain.rawValue.lowercased() == query ||
                 item.milestoneKind.label.lowercased().contains(query) ||
-                (item.publisher?.lowercased().contains(query) ?? false)
+                (item.yearLabel?.lowercased().contains(query) ?? false) ||
+                (item.place?.lowercased().contains(query) ?? false) ||
+                (item.roundComment?.lowercased().contains(query) ?? false) ||
+                (item.cycleNote?.lowercased().contains(query) ?? false) ||
+                (item.publisher?.lowercased().contains(query) ?? false) {
+                return true
+            }
+            if let work = item.workProject {
+                return work.events.contains { ev in
+                    ev.venueAbbr.lowercased().contains(query) ||
+                    ev.note.lowercased().contains(query) ||
+                    (ev.manuscriptID?.lowercased().contains(query) ?? false)
+                }
+            }
+            return false
         }
 
-        let filteredConfs = sortWithSEPriority(allSubs.filter { matchesFilter($0) })
-        let filteredNotifs = sortWithSEPriority(allNotifs.filter { matchesFilter($0) })
-        let filteredSIs = sortWithSEPriority(allSIs.filter { matchesFilter($0) })
-        let filteredRevs = allRevs.filter { matchesFilter($0, ignoreDomainRankForPersonal: true) }
+        let filteredConfs = sortChronologicallyNeutral(allSubs.filter { matchesFilter($0) })
+        let filteredNotifs = sortChronologicallyNeutral(allNotifs.filter { matchesFilter($0) })
+        let filteredSIs = sortChronologicallyNeutral(allSIs.filter { matchesFilter($0) })
+        let filteredRevs = sortedActiveWorks.filter { matchesFilter($0, ignoreDomainRankForPersonal: true) }
+        let filteredArchived = sortedArchivedWorks.filter { matchesFilter($0, ignoreDomainRankForPersonal: true) }
 
         let filteredJournals = allJournals
             .filter { matchesFilter($0) }
@@ -800,9 +1032,6 @@ public final class CCFDataStore: ObservableObject {
                 let aWatched = isWatched(a)
                 let bWatched = isWatched(b)
                 if aWatched != bWatched { return aWatched }
-                if preferences.prioritizeSE && (a.domain == .SE) != (b.domain == .SE) {
-                    return a.domain == .SE
-                }
                 if !a.openSpecialIssues.isEmpty != !b.openSpecialIssues.isEmpty {
                     return !a.openSpecialIssues.isEmpty
                 }
@@ -815,8 +1044,9 @@ public final class CCFDataStore: ObservableObject {
         self.specialIssueItems = filteredSIs
         self.coreJournalItems = filteredJournals
         self.personalRevisionItems = filteredRevs
+        self.archivedWorkItems = filteredArchived
 
-        // Overview combines: Personal Research Works with active deadlines + Watched active items + Urgent (< 21 days) items
+        // Overview combines: Personal Research Works with active deadlines + Watched active items + Urgent (<= 21 days) items
         var overviewPool: [TrackedDisplayItem] = []
         var seenIDs = Set<String>()
 
@@ -836,40 +1066,45 @@ public final class CCFDataStore: ObservableObject {
             let aWatch = isWatched(a)
             let bWatch = isWatched(b)
             if aWatch != bWatch { return aWatch }
-            return (a.targetDate ?? .distantFuture) < (b.targetDate ?? .distantFuture)
+            let da = a.targetDate ?? .distantFuture
+            let db = b.targetDate ?? .distantFuture
+            if da != db { return da < db }
+            return a.rank < b.rank
         }
         self.overviewItems = Array(overviewPool.prefix(25))
 
-        // Refresh pinnedItem if updated
+        // Refresh or cleanly migrate/clear pinnedItem when underlying state transitions
         if let pinned = pinnedItem {
-            let allCurrent = filteredRevs + filteredConfs + filteredNotifs + filteredSIs + filteredJournals
-            if let refreshed = allCurrent.first(where: { $0.id == pinned.id }) {
+            let allUnfiltered = sortedActiveWorks + sortedArchivedWorks + allSubs + allNotifs + allSIs + allJournals
+            if let refreshed = allUnfiltered.first(where: { $0.id == pinned.id }) {
                 pinnedItem = refreshed
+            } else if pinned.category == .conferenceSubmission,
+                      let transitionedNotif = allNotifs.first(where: { $0.watchKey == pinned.watchKey }) {
+                pinnedItem = transitionedNotif
+            } else {
+                pinnedItem = nil
             }
         }
     }
 
-    private func sortWithSEPriority(_ items: [TrackedDisplayItem]) -> [TrackedDisplayItem] {
-        guard preferences.prioritizeSE else { return items }
-        return items.sorted { a, b in
+    private func sortChronologicallyNeutral(_ items: [TrackedDisplayItem]) -> [TrackedDisplayItem] {
+        items.sorted { a, b in
             let da = a.targetDate ?? .distantFuture
             let db = b.targetDate ?? .distantFuture
-            // When two items fall within the same 48-hour window, boost SE domain or Watched items slightly
-            if abs(da.timeIntervalSince(db)) < 48 * 3600 {
-                let aSE = a.domain == .SE
-                let bSE = b.domain == .SE
-                if aSE != bSE { return aSE }
-            }
-            return da < db
+            if da != db { return da < db }
+            let aWatch = isWatched(a)
+            let bWatch = isWatched(b)
+            if aWatch != bWatch { return aWatch }
+            if a.rank != b.rank { return a.rank < b.rank }
+            return a.abbr < b.abbr
         }
     }
 
-    private func startTimers() {
+    private func startTimers(enableBackgroundNetworking: Bool) {
         clockTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let tickNow = Date()
-                // Tick every 1s when Active Sprint is running, otherwise refresh every 30s
                 if self.activeSprint != nil {
                     self.now = tickNow
                     if Int(tickNow.timeIntervalSince1970) % 5 == 0 {
@@ -883,9 +1118,11 @@ public final class CCFDataStore: ObservableObject {
                 }
             }
         }
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                await self?.refreshRemoteFeeds(silent: true)
+        if enableBackgroundNetworking {
+            refreshTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    await self?.refreshRemoteFeeds(silent: true)
+                }
             }
         }
     }

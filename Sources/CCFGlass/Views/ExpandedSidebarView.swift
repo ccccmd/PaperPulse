@@ -139,6 +139,9 @@ public struct ExpandedSidebarView: View {
             .keyboardShortcut("f", modifiers: .command)
             .opacity(0)
         )
+        .onChange(of: interactionState.requestSearchFocusToken) { _, _ in
+            isSearchFocused = true
+        }
     }
 
     // MARK: - Top Header Bar (with Presentation Privacy Shield, Edge Tuck, Pin, Collapse, Hide)
@@ -275,21 +278,22 @@ public struct ExpandedSidebarView: View {
                 )
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(helpText)
         .help(helpText)
     }
 
     private var domainSubtitleText: String {
         let count = store.preferences.enabledDomains.count
         if count == CCFDomain.allCases.count {
-            return store.preferences.prioritizeSE ? "全 10 类学科 · SE 软工优先" : "CCF 全部 10 大方向监控中"
+            return "CCF 全 10 类学科"
         } else if count == 1, let only = store.preferences.enabledDomains.first {
             return "\(only.rawValue) · \(only.shortName)"
         } else {
-            return "已选 \(count) 个 CCF 学科方向"
+            return "已选 \(count) 个 CCF 方向"
         }
     }
 
-    // MARK: - Search & One-Line Quick Command Bar ("+ tosem r1 45d")
+    // MARK: - Search & One-Line Quick Command Bar ("+ tpami r1 45d")
 
     private var searchAndQuickCommandBar: some View {
         let isCommandMode = QuickCommandParser.isCommandInput(store.searchText)
@@ -300,15 +304,11 @@ public struct ExpandedSidebarView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(isCommandMode ? GlassTheme.emerald : GlassTheme.textSecondary)
 
-                TextField("搜索会议/期刊，或输入 + tosem r1 45d", text: $store.searchText)
+                TextField("搜索会议/期刊，或输入 + tpami r1 45d", text: $store.searchText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(GlassTheme.textPrimary)
                     .focused($isSearchFocused)
-                    .onTapGesture {
-                        interactionState.focusWindowForTextInput()
-                        isSearchFocused = true
-                    }
                     .onSubmit {
                         if store.executeQuickCommandIfPresent() {
                             HapticEngine.alignmentClick()
@@ -647,14 +647,15 @@ public struct ExpandedSidebarView: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(GlassTheme.textPrimary)
                 Spacer(minLength: 2)
-                Button("仅看 SE 软工") {
-                    store.focusOnlySoftwareEngineering()
+                Button("反选") {
+                    store.invertDomainSelection()
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(size: 10.5, weight: .medium))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(GlassTheme.emerald)
+                .foregroundStyle(GlassTheme.textSecondary)
+                .help("反选学科（也可以按住 ⌥ Option 点击或右键任意学科单独聚焦）")
 
                 Text("·").foregroundStyle(GlassTheme.textMuted)
 
@@ -662,17 +663,21 @@ public struct ExpandedSidebarView: View {
                     store.enableAllTenDomains()
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 10.5, weight: .semibold))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(GlassTheme.textSecondary)
+                .foregroundStyle(GlassTheme.emerald)
             }
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 5) {
                 ForEach(CCFDomain.allCases) { dom in
                     let on = store.preferences.enabledDomains.contains(dom)
                     Button {
-                        store.toggleDomain(dom)
+                        if NSEvent.modifierFlags.contains(.option) {
+                            store.focusOnlyDomain(dom)
+                        } else {
+                            store.toggleDomain(dom)
+                        }
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: on ? "checkmark.circle.fill" : "circle")
@@ -692,6 +697,15 @@ public struct ExpandedSidebarView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .help("点击勾选/取消；按住 ⌥ Option 点击或右键可单独仅看「\(dom.rawValue) \(dom.shortName)」")
+                    .contextMenu {
+                        Button("仅看 \(dom.rawValue) \(dom.shortName)") {
+                            store.focusOnlyDomain(dom)
+                        }
+                        Button("全选全部 10 类学科") {
+                            store.enableAllTenDomains()
+                        }
+                    }
                 }
             }
         }
@@ -795,15 +809,43 @@ public struct ExpandedSidebarView: View {
                         }
 
                         if section == .revisions {
-                            addRevisionInlineButton
+                            revisionsHeaderControls
                         }
 
                         if items.isEmpty {
                             emptySectionHint(for: section)
                         } else {
-                            let displayed = Array(items.prefix(section == .journals && interactionState.journalSubTab == 1 ? 60 : 35))
-                            ForEach(displayed) { item in
-                                venueTreeRow(item: item, section: section)
+                            let isShowingAll = store.showAllItemsInSections.contains(section) || !store.searchText.isEmpty
+                            let defaultCap = 50
+                            let displayed = isShowingAll ? items : Array(items.prefix(defaultCap))
+                            LazyVStack(alignment: .leading, spacing: 3) {
+                                ForEach(displayed) { item in
+                                    venueTreeRow(item: item, section: section)
+                                }
+                            }
+                            if items.count > defaultCap && store.searchText.isEmpty {
+                                Button {
+                                    HapticEngine.subtleTick()
+                                    withAnimation(.easeOut(duration: 0.18)) {
+                                        if store.showAllItemsInSections.contains(section) {
+                                            store.showAllItemsInSections.remove(section)
+                                        } else {
+                                            store.showAllItemsInSections.insert(section)
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(isShowingAll ? "收起列表（仅看前 \(defaultCap) 项）" : "展开全部 \(items.count) 项")
+                                        Image(systemName: isShowingAll ? "chevron.up" : "chevron.down")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                    }
+                                    .font(.system(size: 10.2, weight: .semibold))
+                                    .foregroundStyle(GlassTheme.emerald)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 5)
+                                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.04)))
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
@@ -914,7 +956,7 @@ public struct ExpandedSidebarView: View {
         let isPinned = store.pinnedItem?.id == item.id
         let urgent = DeadlineTimeEngine.isUrgent(item.targetDate, from: store.now)
         let hardAbsLock = DeadlineTimeEngine.hasHardAbstractLockWarning(item, from: store.now)
-        let isSprinting = store.activeSprint?.targetWatchKey == item.watchKey
+        let isSprinting = store.isSprinting(item)
         let maskPersonal = store.isPrivacyMaskActive && item.category == .personalRevision
 
         Button {
@@ -1025,16 +1067,16 @@ public struct ExpandedSidebarView: View {
                 } else {
                     // Status pill when work is under review / accepted without an active countdown
                     if let work = item.workProject {
-                        Text(work.currentStatusText)
+                        Text(work.isArchived ? "已归档" : work.currentStatusText)
                             .font(.system(size: 10, weight: .semibold))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
-                            .foregroundStyle(work.isAccepted ? GlassTheme.emerald : GlassTheme.rankCCyan)
+                            .foregroundStyle(work.isArchived ? GlassTheme.textMuted : (work.isAccepted ? GlassTheme.emerald : GlassTheme.rankCCyan))
                             .padding(.horizontal, 6.5)
                             .padding(.vertical, 2.5)
                             .background(
                                 Capsule(style: .continuous)
-                                    .fill((work.isAccepted ? GlassTheme.emerald : GlassTheme.rankCCyan).opacity(0.14))
+                                    .fill((work.isArchived ? Color.white : (work.isAccepted ? GlassTheme.emerald : GlassTheme.rankCCyan)).opacity(0.14))
                             )
                     } else {
                         Text("滚动")
@@ -1102,6 +1144,9 @@ public struct ExpandedSidebarView: View {
     private func rowSubtitle(for item: TrackedDisplayItem) -> String {
         switch item.category {
         case .conferenceSubmission, .notificationAndRebuttal:
+            if let round = item.roundComment, !round.isEmpty, round.count <= 24 {
+                return "\(item.domain.shortName) · \(item.milestoneKind.label) (\(round))"
+            }
             return "\(item.domain.shortName) · \(item.milestoneKind.label)"
         case .specialIssueAndJF:
             return item.fullName
@@ -1130,7 +1175,9 @@ public struct ExpandedSidebarView: View {
         case .journals:
             return interactionState.journalSubTab == 0 ? store.specialIssueItems : store.coreJournalItems
         case .revisions:
-            return store.personalRevisionItems
+            return store.showArchivedWorks
+                ? (store.personalRevisionItems + store.archivedWorkItems)
+                : store.personalRevisionItems
         }
     }
 
@@ -1199,33 +1246,65 @@ public struct ExpandedSidebarView: View {
         )
     }
 
-    private var addRevisionInlineButton: some View {
-        Button {
-            store.openQuickAddRevision()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "plus.circle.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(GlassTheme.emerald)
-                Text("新建科研工作 / 记录投稿进展")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(GlassTheme.textPrimary)
-                Spacer()
+    private var revisionsHeaderControls: some View {
+        HStack(spacing: 5) {
+            Button {
+                store.openQuickAddRevision()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(GlassTheme.emerald)
+                    Text("新建科研工作 / 记录进展")
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(GlassTheme.textPrimary)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 8.5)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(GlassTheme.emerald.opacity(0.11))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(GlassTheme.emerald.opacity(0.32), lineWidth: 0.8)
+                        )
+                )
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6.5)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(GlassTheme.emerald.opacity(0.11))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(GlassTheme.emerald.opacity(0.32), lineWidth: 0.8)
-                    )
-            )
+            .buttonStyle(.plain)
+
+            if store.archivedWorkCount > 0 || store.showArchivedWorks {
+                Button {
+                    HapticEngine.subtleTick()
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        store.showArchivedWorks.toggle()
+                    }
+                } label: {
+                    Text("已归档 (\(store.archivedWorkCount))")
+                        .font(.system(size: 10, weight: store.showArchivedWorks ? .bold : .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(store.showArchivedWorks ? GlassTheme.emerald : GlassTheme.textSecondary)
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(store.showArchivedWorks ? GlassTheme.emerald.opacity(0.14) : Color.white.opacity(0.06))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .strokeBorder(
+                                            store.showArchivedWorks ? GlassTheme.emerald.opacity(0.38) : Color.white.opacity(0.12),
+                                            lineWidth: 0.8
+                                        )
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(store.showArchivedWorks ? "隐藏已归档工作" : "查看或恢复已归档完结的科研工作")
+            }
         }
-        .buttonStyle(.plain)
     }
 
     private func emptySectionHint(for section: SidebarSection) -> some View {

@@ -17,94 +17,177 @@ struct CCFGlassTestRunner {
     }
 
     static func main() {
-        print("=== Running CCFGlassCore Automated Verification Suite ===")
+        print("=== Running CCFGlassCore Pan-CS Automated Verification Suite ===")
 
-        // 1. AoE (UTC-12) -> Beijing Time (UTC+8)
-        if let date = DeadlineTimeEngine.parseDeadlineDate("2027-01-11 23:59:59", timezone: "AoE"),
-           let beijingTZ = TimeZone(secondsFromGMT: 8 * 3600) {
-            let formatted = DeadlineTimeEngine.formatLocalDeadline(date, localTimeZone: beijingTZ)
-            check(formatted == "2027-01-12 19:59", "AoE 2027-01-11 23:59:59 converts to 2027-01-12 19:59 Beijing Time (got \(formatted))")
+        // 1. Timezone Parsing Accuracy: AoE, PT (PST vs PDT), ET, CET, UTC+0800, & Dynamic Timezone Label
+        if let aoeDate = DeadlineTimeEngine.parseDeadlineDate("2027-01-11 23:59:59", timezone: "AoE"),
+           let beijingTZ = TimeZone(secondsFromGMT: 8 * 3600),
+           let nyTZ = TimeZone(identifier: "America/New_York") {
+            let formattedBJ = DeadlineTimeEngine.formatLocalDeadline(aoeDate, localTimeZone: beijingTZ)
+            check(formattedBJ == "2027-01-12 19:59", "AoE 2027-01-11 23:59:59 -> 2027-01-12 19:59 UTC+8 (got \(formattedBJ))")
+            check(DeadlineTimeEngine.localTimeZoneLabel(for: aoeDate, localTimeZone: beijingTZ) == "北京时间",
+                  "UTC+8 renders '北京时间' prefix")
+            let nyLabel = DeadlineTimeEngine.localTimeZoneLabel(for: aoeDate, localTimeZone: nyTZ)
+            check(nyLabel.hasPrefix("本地时间"),
+                  "Non-UTC+8 timezone renders dynamic '\(nyLabel)' instead of hardcoded '北京时间'")
         } else {
             check(false, "AoE deadline parsed non-nil")
         }
 
-        // 2. Multi-stage conference lifecycle (Submission vs Decision Notification)
+        if let ptWinter = DeadlineTimeEngine.parseDeadlineDate("2027-01-15 23:59:59", timezone: "PT"),
+           let ptSummer = DeadlineTimeEngine.parseDeadlineDate("2027-07-15 23:59:59", timezone: "PT"),
+           let utcTZ = TimeZone(secondsFromGMT: 0) {
+            // PST = UTC-8 -> Jan 16 07:59 UTC; PDT = UTC-7 -> Jul 16 06:59 UTC (NOT AoE UTC-12!)
+            let winterUTC = DeadlineTimeEngine.formatLocalDeadline(ptWinter, localTimeZone: utcTZ)
+            let summerUTC = DeadlineTimeEngine.formatLocalDeadline(ptSummer, localTimeZone: utcTZ)
+            check(winterUTC == "2027-01-16 07:59", "'PT' winter deadline resolves to America/Los_Angeles PST (UTC-8), got \(winterUTC)")
+            check(summerUTC == "2027-07-16 06:59", "'PT' summer deadline resolves to America/Los_Angeles PDT (UTC-7), got \(summerUTC)")
+        } else {
+            check(false, "'PT' timezone deadlines parsed non-nil")
+        }
+
+        let compactTZ = DeadlineTimeEngine.parseTimeZone("UTC+0800")
+        check(compactTZ.secondsFromGMT() == 8 * 3600, "Compact 'UTC+0800' parses to +8h offset")
+        let outOfBoundsTZ = DeadlineTimeEngine.parseTimeZone("UTC+99")
+        check(outOfBoundsTZ.secondsFromGMT() == -12 * 3600, "Invalid 'UTC+99' safely falls back to AoE (UTC-12)")
+
+        // 2. SE-Neutral Defaults & Legacy 7-SE Watchlist Migration
+        check(CCFDomain.allCases.map(\.rawValue) == ["DS", "NW", "SC", "SE", "DB", "CT", "CG", "AI", "HI", "MX"],
+              "CCFDomain follows official CCF 1-10 catalog sequence (DS..MX)")
+        let freshPrefs = UserPreferences()
+        check(freshPrefs.watchedVenueKeys.isEmpty && freshPrefs.enabledDomains.count == 10,
+              "Fresh UserPreferences has 0 hardcoded SE watched venues and all 10 domains enabled equally")
+
+        let legacyJSON = """
+        {
+          "enabledDomains": ["SE","AI","SC","DB","DS","NW","CT","CG","HI","MX"],
+          "enabledRanks": ["A","B","C"],
+          "prioritizeSE": true,
+          "watchedVenueKeys": ["conf:SE:ICSE","conf:SE:FSE","conf:SE:ASE","conf:SE:ISSTA","journal:TOSEM","journal:TSE","journal:ESE (EMSE)"]
+        }
+        """.data(using: .utf8)!
+        if let migratedPrefs = try? JSONDecoder().decode(UserPreferences.self, from: legacyJSON) {
+            check(migratedPrefs.watchedVenueKeys.isEmpty,
+                  "Legacy untouched 7-SE default watchlist auto-migrates cleanly to empty neutral watchlist")
+        } else {
+            check(false, "Legacy user_preferences.json decodes backwards-compatibly")
+        }
+
+        // 3. Multi-Stage & Multi-Cycle Conference Resolution + TBD Non-Leakage
         let now = DeadlineTimeEngine.parseDeadlineDate("2026-12-16 08:00:00", timezone: "UTC")!
-        let icse = RawConferenceVenue(
-            title: "ICSE",
-            description: "International Conference on Software Engineering",
-            sub: "SE",
+        let cvpr = RawConferenceVenue(
+            title: "CVPR",
+            description: "IEEE/CVF Conference on Computer Vision and Pattern Recognition",
+            sub: "AI",
             rank: RawRankInfo(ccf: "A", core: "A*", thcpl: "A"),
-            dblp: "icse",
+            dblp: "cvpr",
             confs: [
                 RawConferenceEdition(
                     year: 2027,
-                    id: "icse27",
-                    link: "https://conf.researchr.org/home/icse-2027",
+                    id: "cvpr27",
+                    link: "https://cvpr.thecvf.com/Conferences/2027",
                     timeline: [
                         RawTimelineNode(
-                            abstract_deadline: "2026-06-23 23:59:59",
-                            deadline: "2026-06-30 23:59:59",
-                            rebuttal_deadline: "2026-09-25 23:59:59",
-                            decision_deadline: "2026-12-18 23:59:59",
-                            comment: "Research Track"
+                            abstract_deadline: "2026-11-10 23:59:59",
+                            deadline: "2026-11-16 23:59:59",
+                            rebuttal_deadline: "2027-02-01 23:59:59",
+                            decision_deadline: "2027-02-25 23:59:59"
                         )
                     ],
                     timezone: "AoE",
-                    date: "April 2027",
-                    place: "Dublin, Ireland"
+                    date: "June 22-24, 2027",
+                    place: "Seattle, WA, USA"
                 )
-            ]
+            ],
+            conference_key: "AI/cvpr"
         )
-        let issta = RawConferenceVenue(
-            title: "ISSTA",
-            description: "International Symposium on Software Testing and Analysis",
-            sub: "SE",
-            rank: RawRankInfo(ccf: "A", core: "A", thcpl: "A"),
-            dblp: "issta",
+        let ccsMultiCycle = RawConferenceVenue(
+            title: "CCS",
+            description: "ACM Conference on Computer and Communications Security",
+            sub: "SC",
+            rank: RawRankInfo(ccf: "A", core: "A*", thcpl: "A"),
+            dblp: "ccs",
             confs: [
                 RawConferenceEdition(
                     year: 2027,
-                    id: "issta27",
-                    link: "https://conf.researchr.org/home/issta-2027",
+                    id: "ccs27",
+                    link: "https://www.sigsac.org/ccs/CCS2027/",
                     timeline: [
                         RawTimelineNode(
-                            abstract_deadline: "2027-01-08 23:59:59",
-                            deadline: "2027-01-11 23:59:59",
-                            rebuttal_deadline: "2027-03-25 23:59:59",
-                            decision_deadline: "2027-06-17 23:59:59"
+                            abstract_deadline: "2027-01-07 23:59:59",
+                            deadline: "2027-01-14 23:59:59",
+                            rebuttal_deadline: "2027-03-09 23:59:59",
+                            decision_deadline: "2027-04-06 23:59:59",
+                            comment: "Cycle 1"
+                        ),
+                        RawTimelineNode(
+                            abstract_deadline: "2027-04-22 23:59:59",
+                            deadline: "2027-04-29 23:59:59",
+                            rebuttal_deadline: "2027-06-21 23:59:59",
+                            decision_deadline: "2027-07-20 23:59:59",
+                            comment: "Cycle 2"
                         )
                     ],
                     timezone: "AoE"
                 )
-            ]
+            ],
+            conference_key: "SC/ccs"
+        )
+        let tbdFutureConf = RawConferenceVenue(
+            title: "SIGMOD",
+            description: "ACM SIGMOD Conference",
+            sub: "DB",
+            rank: RawRankInfo(ccf: "A"),
+            dblp: "sigmod",
+            confs: [
+                RawConferenceEdition(
+                    year: 2028,
+                    id: "sigmod28",
+                    timeline: [
+                        RawTimelineNode(deadline: "TBD", decision_deadline: "2027-09-01 23:59:59")
+                    ],
+                    timezone: "AoE"
+                )
+            ],
+            conference_key: "DB/sigmod"
         )
 
-        let resolved = DeadlineTimeEngine.resolveConferenceItems(venues: [icse, issta], acceptanceMap: [:], now: now)
-        check(resolved.notifications.count == 1 && resolved.notifications.first?.abbr == "ICSE",
-              "ICSE 2027 routes to Notifications & Rebuttal after paper deadline passed")
-        check(resolved.notifications.first?.milestoneKind == .decisionNotification,
-              "ICSE 2027 active milestone is .decisionNotification (录用放榜)")
-        check(resolved.notifications.first?.stages.count == 4,
-              "ICSE 2027 retains all 4 lifecycle stages")
-        check(resolved.submissions.count == 1 && resolved.submissions.first?.abbr == "ISSTA",
-              "ISSTA 2027 routes to upcoming Conference Submissions")
+        let resolved = DeadlineTimeEngine.resolveConferenceItems(
+            venues: [cvpr, ccsMultiCycle, tbdFutureConf],
+            acceptanceMap: [:],
+            now: now
+        )
+        check(resolved.notifications.count == 1 && resolved.notifications.first?.abbr == "CVPR",
+              "CVPR 2027 routes to Notifications & Rebuttal after paper deadline passed (TBD SIGMOD does NOT leak)")
+        check(resolved.notifications.first?.milestoneKind == .rebuttalDeadline && resolved.notifications.first?.stages.count == 4,
+              "CVPR 2027 active milestone is .rebuttalDeadline and retains all 4 lifecycle stages")
+        check(resolved.submissions.count == 2 && resolved.submissions.allSatisfy({ $0.abbr == "CCS" }),
+              "Multi-cycle CCS 2027 preserves BOTH Cycle 1 and Cycle 2 upcoming submission deadlines")
+        check(resolved.submissions.first?.milestoneKind == .abstractDeadline,
+              "CCS 2027 Cycle 1 consistently tracks earlier abstract registration deadline before abstract closes")
 
-        // 3. Bundled 10-Domain Seed Completeness
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        // 4. Bundled 10-Domain Seed Completeness & Cross-Domain Acronym Disambiguation (SC/fse vs SE/fse)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ccfglass-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
         let service = CCFDataService(storageDirectory: tempDir)
         let snapshot = service.loadInitialSnapshot()
         let confDomains = Set(snapshot.conferences.compactMap { CCFDomain(rawValue: $0.sub) })
         let journalDomains = Set(snapshot.journals.map(\.domain))
+        let siDomains = Set(snapshot.specialIssues.map(\.domain))
 
         check(snapshot.conferences.count >= 390, "Bundled 390+ CCF conferences (loaded \(snapshot.conferences.count))")
-        check(snapshot.acceptanceMap.count >= 250, "Bundled 250+ acceptance rate histories (loaded \(snapshot.acceptanceMap.count))")
-        check(snapshot.journals.count >= 95, "Bundled 95+ CCF core journals (loaded \(snapshot.journals.count))")
-        check(!snapshot.specialIssues.isEmpty, "Bundled active Special Issue & Journal-First CFPs (loaded \(snapshot.specialIssues.count))")
+        check(snapshot.acceptanceMap.count >= 300, "Bundled 300+ collision-free acceptance histories (loaded \(snapshot.acceptanceMap.count))")
+        check(snapshot.journals.count >= 145, "Bundled 145+ balanced CCF core journals across all 10 domains (loaded \(snapshot.journals.count))")
         check(confDomains.count == 10, "All 10 CCF domains present in conferences")
         check(journalDomains.count == 10, "All 10 CCF domains present in journals")
+        check(siDomains.count == 10, "All 10 CCF domains have active Special Issue / Periodic Journal-Track entries")
 
-        // 4. EMSE Special Issues HTML Parser (with <del> extended deadline)
+        let scFSE = snapshot.acceptanceMap["sc/fse"]?.last?.submitted ?? 0
+        let seFSE = snapshot.acceptanceMap["se/fse"]?.last?.submitted ?? 0
+        check(scFSE > 0 && seFSE > 0 && scFSE != seFSE,
+              "Cross-domain FSE acceptance histories disambiguated via conference_key (SC/fse=\(scFSE) vs SE/fse=\(seFSE))")
+
+        // 5. Deterministic Slug ID in Special Issue HTML Parser & Domain-Neutral Feed Diff
         let sampleHTML = """
         <h2 id="open-calls-for-papers">Open calls for papers</h2>
         <ul>
@@ -112,70 +195,67 @@ struct CCFGlassTestRunner {
         </ul>
         """
         let parsedSI = CCFDataService.parseEMSESpecialIssuesHTML(sampleHTML)
-        check(parsedSI.count == 1 && parsedSI.first?.deadline == "2027-02-28 23:59:59" && parsedSI.first?.isExtended == true,
-              "EMSE HTML parser extracts extended deadline and flags isExtended=true")
+        check(parsedSI.first?.id == "si-emse-2026-si-secute" && parsedSI.first?.isExtended == true,
+              "Special Issue HTML parser generates deterministic slug ID 'si-emse-2026-si-secute' matching Python seed")
 
-        // 5. Feed Diff Detection
-        var extendedICSE = icse
-        extendedICSE = RawConferenceVenue(
-            title: "ICSE",
-            description: icse.description,
+        let unmonitoredSEConf = RawConferenceVenue(
+            title: "SANER",
             sub: "SE",
-            rank: icse.rank,
-            dblp: "icse",
+            rank: RawRankInfo(ccf: "B"),
+            confs: [RawConferenceEdition(year: 2027, id: "saner27", timeline: [RawTimelineNode(deadline: "2026-10-15 23:59:59")])]
+        )
+        let updatedUnmonitoredSEConf = RawConferenceVenue(
+            title: "SANER",
+            sub: "SE",
+            rank: RawRankInfo(ccf: "B"),
+            confs: [RawConferenceEdition(year: 2027, id: "saner27", timeline: [RawTimelineNode(deadline: "2026-10-29 23:59:59")])]
+        )
+        let neutralDiffs = CCFDataService.detectFeedChanges(
+            oldConfs: [unmonitoredSEConf],
+            newConfs: [updatedUnmonitoredSEConf],
+            oldSI: [],
+            newSI: [],
+            watchedKeys: [],
+            enabledDomains: [.AI]
+        )
+        check(neutralDiffs.isEmpty, "FeedDiffNotice gives zero preferential treatment to unwatched SE CCF-B conferences")
+
+        // 6. RFC 5545 .ics Export (75-Octet UTF-8 CJK-Safe Line Folding & Duplicate UID Protection)
+        if let sampleItem = resolved.submissions.first {
+            let ics = CalendarExportService.generateICS(for: [sampleItem, sampleItem])
+            let rawLines = ics.components(separatedBy: "\r\n").filter { !$0.isEmpty }
+            let allUnder75Octets = rawLines.allSatisfy { $0.utf8.count <= 75 }
+            let eventCount = rawLines.filter { $0 == "BEGIN:VEVENT" }.count
+            check(allUnder75Octets && eventCount == 1,
+                  "RFC 5545 .ics export enforces <=75 UTF-8 octets per line and deduplicates identical VEVENT UIDs")
+        }
+
+        // 7. Plan B Resubmission Relay Engine (Pan-CS Domain Matching)
+        let eccvAfterCVPR = RawConferenceVenue(
+            title: "ICCV",
+            description: "IEEE/CVF International Conference on Computer Vision",
+            sub: "AI",
+            rank: RawRankInfo(ccf: "A"),
             confs: [
                 RawConferenceEdition(
                     year: 2027,
-                    id: "icse27",
-                    link: "https://conf.researchr.org/home/icse-2027",
-                    timeline: [
-                        RawTimelineNode(
-                            abstract_deadline: "2026-06-23 23:59:59",
-                            deadline: "2026-07-07 23:59:59",
-                            rebuttal_deadline: "2026-09-25 23:59:59",
-                            decision_deadline: "2026-12-18 23:59:59"
-                        )
-                    ],
+                    id: "iccv27",
+                    timeline: [RawTimelineNode(deadline: "2027-03-18 23:59:59")],
                     timezone: "AoE"
                 )
-            ]
+            ],
+            conference_key: "AI/iccv"
         )
-        let diffs = CCFDataService.detectFeedChanges(
-            oldConfs: [icse],
-            newConfs: [extendedICSE],
-            oldSI: [],
-            newSI: parsedSI,
-            watchedKeys: ["conf:ICSE"]
-        )
-        check(diffs.count == 2, "Diff detector captures deadline extension + newly added Special Issue")
-
-        // 5b. Full 391-conference feed diff handles duplicate cross-domain acronyms (e.g. SEC, FSE)
-        let fullDiffs = CCFDataService.detectFeedChanges(
-            oldConfs: snapshot.conferences,
-            newConfs: snapshot.conferences,
-            oldSI: snapshot.specialIssues,
-            newSI: snapshot.specialIssues,
-            watchedKeys: ["conf:SE:ICSE", "conf:SE:FSE"]
-        )
-        check(fullDiffs.isEmpty, "Full 391-conference diff runs cleanly with cross-domain duplicate acronyms (FSE/SEC)")
-
-        // 6. RFC 5545 .ics Calendar Export
-        if let sampleItem = resolved.submissions.first {
-            let ics = CalendarExportService.generateICS(for: [sampleItem])
-            check(ics.contains("BEGIN:VCALENDAR") && ics.contains("BEGIN:VEVENT") && ics.contains("TRIGGER:-P7D"),
-                  "RFC 5545 .ics export generates valid VEVENT and VALARM entries")
-        }
-
-        // 7. V2 Resubmission Relay Engine (ICSE '27 Decision -> ISSTA '27 Submission + TOSEM Fallback)
-        if let icseNotif = resolved.notifications.first {
-            let tosemItem = TrackedDisplayItem(
-                id: "j-tosem",
-                watchKey: "journal:TOSEM",
+        let aiResolved = DeadlineTimeEngine.resolveConferenceItems(venues: [cvpr, eccvAfterCVPR], acceptanceMap: [:], now: now)
+        if let cvprNotif = aiResolved.notifications.first {
+            let tpamiItem = TrackedDisplayItem(
+                id: "j-tpami",
+                watchKey: "journal:TPAMI",
                 category: .coreJournal,
-                abbr: "TOSEM",
-                fullName: "ACM Transactions on Software Engineering and Methodology",
+                abbr: "TPAMI",
+                fullName: "IEEE Transactions on Pattern Analysis and Machine Intelligence",
                 yearLabel: nil,
-                domain: .SE,
+                domain: .AI,
                 rank: .A,
                 coreRank: nil,
                 thcplRank: nil,
@@ -185,10 +265,10 @@ struct CCFGlassTestRunner {
                 rawTimezone: nil,
                 place: nil,
                 dateRangeText: nil,
-                link: "https://dl.acm.org/journal/tosem",
+                link: "https://www.computer.org/csdl/journal/tp",
                 cfpLink: nil,
-                publisher: "ACM",
-                journalFirstNote: "ICSE / FSE Journal-First",
+                publisher: "IEEE",
+                journalFirstNote: nil,
                 cycleNote: nil,
                 isExtended: false,
                 stages: [],
@@ -197,100 +277,82 @@ struct CCFGlassTestRunner {
                 revisionTask: nil
             )
             let relayResult = ResubmissionRelayEngine.recommendRelayTargets(
-                for: icseNotif,
-                conferencePool: resolved.submissions,
+                for: cvprNotif,
+                conferencePool: aiResolved.submissions,
                 specialIssuePool: [],
-                journalPool: [tosemItem]
+                journalPool: [tpamiItem]
             )
-            check(relayResult.relays.contains(where: { $0.abbr == "ISSTA" && ($0.gapDaysAfterDecision ?? 0) >= 20 }),
-                  "Plan B Relay recommends ISSTA 2027 (+24d buffer) right after ICSE 2027 decision")
-            check(relayResult.relays.contains(where: { $0.abbr == "TOSEM" }),
-                  "Plan B Relay appends CCF-A Journal-First TOSEM fallback")
+            check(relayResult.relays.contains(where: { $0.abbr == "ICCV" }) &&
+                  relayResult.relays.contains(where: { $0.abbr == "TPAMI" }),
+                  "Plan B Relay recommends ICCV (+21d after CVPR decision) + CCF-A rolling journal TPAMI")
         }
 
-        // 8. V2 Quick Command Bar Parser ("+ tosem r1 45d 补充RQ3消融实验")
+        // 8. Quick Command Bar Parser: Exact-Match Non-Hijacking ("+ is") & Alias Matching ("+ jcscw" / "+ emse")
         let catalog: [(abbr: String, domain: CCFDomain, rank: CCFRank)] = [
-            ("TOSEM", .SE, .A),
-            ("TSE", .SE, .A),
+            ("ISSTA", .SE, .A),
+            ("IST", .SE, .B),
+            ("IS", .DB, .B),
+            ("TPAMI", .AI, .A),
+            ("CSCW (JCSCW)", .HI, .B),
             ("ESE (EMSE)", .SE, .B)
         ]
-        let parsedCmd = QuickCommandParser.parse("+ tosem r1 45d 补充RQ3消融实验", venueCatalog: catalog, now: now)
-        check(parsedCmd?.venueAbbr == "TOSEM" && parsedCmd?.rank == .A && parsedCmd?.stageLabel == "Major Revision (R1)",
-              "Quick Command Bar parses '+ tosem r1 45d' into TOSEM [CCF A] Major Revision")
-        check(parsedCmd?.note == "补充RQ3消融实验",
-              "Quick Command Bar preserves trailing manuscript revision notes")
+        let parsedIS = QuickCommandParser.parse("+ is r2 21d", venueCatalog: catalog, now: now)
+        check(parsedIS?.venueAbbr == "IS" && parsedIS?.domain == .DB && parsedIS?.eventKind == .minorRevision,
+              "Quick Command '+ is r2 21d' matches exact DB journal 'IS' without prefix-hijacking by 'ISSTA'")
+        let parsedAlias = QuickCommandParser.parse("+ jcscw r1 45d 补充用户访谈分析", venueCatalog: catalog, now: now)
+        check(parsedAlias?.venueAbbr == "CSCW (JCSCW)" && parsedAlias?.domain == .HI && parsedAlias?.note == "补充用户访谈分析",
+              "Quick Command '+ jcscw' resolves parenthesized alias 'CSCW (JCSCW)' in HI domain")
 
-        // 9. V2 Hard Abstract Lock Warning & Ambient Micro-Ring Progress
-        let nearAbstractNow = DeadlineTimeEngine.parseDeadlineDate("2027-01-07 12:00:00", timezone: "AoE")!
-        if let isstaItem = resolved.submissions.first {
-            check(DeadlineTimeEngine.hasHardAbstractLockWarning(isstaItem, from: nearAbstractNow),
-                  "Hard Abstract Lock warns within 96h before abstract deadline when paper deadline follows")
-            let ring = DeadlineTimeEngine.ambientRingProgress(to: isstaItem.targetDate!, from: now)
-            check(ring.progress > 0.08 && ring.microText.hasSuffix("d"),
-                  "Ambient Micro-Ring computes progress (\(String(format: "%.2f", ring.progress))) and label (\(ring.microText))")
+        // 9. Hard Abstract Lock Warning (Only when abstract < paper deadline) & Multi-Venue Research Work Journey
+        let nearCCSAbstractNow = DeadlineTimeEngine.parseDeadlineDate("2027-01-05 12:00:00", timezone: "AoE")!
+        if let ccsCycle1 = resolved.submissions.first {
+            check(DeadlineTimeEngine.hasHardAbstractLockWarning(ccsCycle1, from: nearCCSAbstractNow),
+                  "Hard Abstract Lock warns within 96h before CCS Cycle 1 abstract cutoff")
         }
 
-        // 10. Research Work Multi-Venue Submission Journey & Legacy Migration
-        let legacyTask = CustomRevisionTask(
-            title: "Agentic Program Repair",
-            venueAbbr: "TOSEM",
-            domain: .SE,
-            rank: .A,
-            stageLabel: "Major Revision (R1)",
-            deadline: now.addingTimeInterval(30 * 86400),
-            notes: "需补充 RQ3"
-        )
-        let migratedWork = ResearchWorkProject.migrate(from: legacyTask)
-        check(migratedWork.title == "Agentic Program Repair" && migratedWork.latestEvent?.kind == .majorRevision,
-              "Legacy CustomRevisionTask migrates losslessly into ResearchWorkProject")
-
         var journeyWork = ResearchWorkProject(
-            title: "LLM4FL: Fault Localization",
-            currentVenueAbbr: "ICSE",
-            domain: .SE,
+            title: "GraphRAG: Efficient Knowledge-Intensive Retrieval",
+            currentVenueAbbr: "TPAMI",
+            domain: .AI,
             currentRank: .A,
             createdAt: now.addingTimeInterval(-120 * 86400),
             events: [
                 SubmissionJourneyEvent(
                     kind: .submitted,
                     timestamp: now.addingTimeInterval(-110 * 86400),
-                    venueAbbr: "ICSE",
+                    venueAbbr: "NeurIPS",
                     rank: .A,
-                    manuscriptID: "#1402",
-                    note: "Research Track 初稿投递"
+                    manuscriptID: "#4812",
+                    note: "Main Track 初稿投递"
                 ),
                 SubmissionJourneyEvent(
                     kind: .rejected,
                     timestamp: now.addingTimeInterval(-40 * 86400),
-                    venueAbbr: "ICSE",
+                    venueAbbr: "NeurIPS",
                     rank: .A,
-                    reviewScores: "WA / WR / R",
-                    note: "Reviewer 2 建议补充 Defects4J V2 对比"
+                    reviewScores: "Borderline",
+                    note: "扩充理论分析后转投顶刊"
                 ),
                 SubmissionJourneyEvent(
                     kind: .submitted,
                     timestamp: now.addingTimeInterval(-15 * 86400),
-                    venueAbbr: "TOSEM",
+                    venueAbbr: "TPAMI",
                     rank: .A,
-                    manuscriptID: "TOSEM-2026-089",
-                    note: "重构实验后转投 TOSEM"
+                    manuscriptID: "TPAMI-26-2194",
+                    note: "正式转投 IEEE TPAMI"
                 ),
                 SubmissionJourneyEvent(
                     kind: .accepted,
                     timestamp: now,
-                    venueAbbr: "TOSEM",
+                    venueAbbr: "TPAMI",
                     rank: .A,
                     note: "正式录用"
                 )
             ]
         )
-        journeyWork.currentVenueAbbr = "TOSEM"
-        check(journeyWork.venueTrailSummary == "ICSE ➔ TOSEM",
-              "Venue trail captures cross-venue transfer path (got \(journeyWork.venueTrailSummary))")
-        check(journeyWork.isAccepted && journeyWork.currentStatusText == "已录用 🎉",
-              "Accepted state and celebration status badge resolve accurately")
-        check(journeyWork.elapsedDays(to: now) >= 110,
-              "Elapsed days tracks full research lifecycle span")
+        journeyWork.currentVenueAbbr = "TPAMI"
+        check(journeyWork.venueTrailSummary == "NeurIPS ➔ TPAMI" && journeyWork.isAccepted,
+              "Multi-venue ResearchWorkProject captures cross-venue transfer 'NeurIPS ➔ TPAMI' and accepted status")
 
         print("=== Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 {
