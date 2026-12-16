@@ -21,6 +21,8 @@
 
 ## 界面与交互预览
 
+> **UI / 动效设计灵感致敬**：本项目的双岛悬浮磨砂毛玻璃材质、窄胶囊与展开态过渡、行间滑动高光及侧边浮出趋势数据卡交互，灵感源自小红书设计师 **@ColorWayDesign** 的 UI 动效笔记 [《把侧边栏，做成一片悬浮玻璃 🪟》](https://www.xiaohongshu.com/explore/6b1b9874000000000f0294c0?xsec_token=CBro8PMMFftwlIunOzLDbNFZadA5i0iIdjBY05vnM-aI4=&xsec_source=app_share)。
+
 | 双岛独立毛玻璃 + 历年录用率趋势 + Plan B 转投接力 | `⌘F` / `Ctrl+F` 命令台 + 秒级截稿冲刺舱 + 时间光纤轴 |
 | :---: | :---: |
 | ![双岛联动详情卡](docs/screenshots/relay-detail-card.jpg) | ![冲刺舱与命令台](docs/screenshots/sprint-and-command.jpg) |
@@ -155,11 +157,12 @@ dotnet run --project windows/PaperPulse.Tests -c Release
 
 ---
 
-## 数据源与致谢
+## 设计灵感、数据源与致谢
 
-- 会议截止时间与历史录用率实时同步自开源社区项目 [ccfddl/ccf-deadlines](https://github.com/ccfddl/ccf-deadlines)（`ccfddl.com`）；
-- 核心期刊目录、周期性期刊轨道（PACM 系列 / TACL 等）与特刊征稿源整理自 ACM / IEEE / Elsevier / Springer 各大出版商公开 CFP 页面；
-- 学科分类与等级标准参考中国计算机学会《CCF 推荐国际学术会议和期刊目录》。
+- **UI 与交互动效灵感**：悬浮透明毛玻璃侧栏、滑动高光胶囊及右侧独立浮出趋势数据卡的视觉与动效设计参考自小红书 **@ColorWayDesign** 的作品 [《把侧边栏，做成一片悬浮玻璃 🪟》](https://www.xiaohongshu.com/explore/6b1b9874000000000f0294c0?xsec_token=CBro8PMMFftwlIunOzLDbNFZadA5i0iIdjBY05vnM-aI4=&xsec_source=app_share)；
+- **会议截稿与录用率数据**：实时同步自开源社区项目 [ccfddl/ccf-deadlines](https://github.com/ccfddl/ccf-deadlines)（`ccfddl.com`）；
+- **核心期刊与特刊征稿源**：整理自 ACM / IEEE / Elsevier / Springer 各大出版商公开 CFP 页面及周期性期刊轨道（PACM 系列 / TACL 等）；
+- **学科分类与等级标准**：参考中国计算机学会《CCF 推荐国际学术会议和期刊目录》。
 
 ## License
 
