@@ -40,8 +40,8 @@ namespace PaperPulse.Windows.Views
         public static readonly SolidColorBrush LockAmberBrush = CreateFrozenBrush(LockAmberColor);
 
         public static readonly SolidColorBrush TextPrimaryBrush = CreateFrozenBrush(Color.FromArgb(247, 255, 255, 255));
-        public static readonly SolidColorBrush TextSecondaryBrush = CreateFrozenBrush(Color.FromArgb(184, 255, 255, 255));
-        public static readonly SolidColorBrush TextMutedBrush = CreateFrozenBrush(Color.FromArgb(124, 255, 255, 255));
+        public static readonly SolidColorBrush TextSecondaryBrush = CreateFrozenBrush(Color.FromArgb(199, 255, 255, 255));
+        public static readonly SolidColorBrush TextMutedBrush = CreateFrozenBrush(Color.FromArgb(153, 255, 255, 255));
         public static readonly SolidColorBrush DarkBadgeFgBrush = CreateFrozenBrush(Color.FromRgb(10, 36, 16));
 
         public static readonly FontFamily UiFont = new FontFamily("Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI");
@@ -369,6 +369,93 @@ namespace PaperPulse.Windows.Views
                     Foreground = urgent ? Brushes.White : DarkBadgeFgBrush
                 }
             };
+        }
+
+        /// <summary>
+        /// Custom frosted emerald optical pill switch matching macOS GlassPillSwitch 1:1 (replaces raw Win32 square CheckBoxes).
+        /// </summary>
+        public static Border CreatePillSwitch(
+            string title,
+            string? subtitle,
+            bool isOn,
+            Action<bool> onToggle)
+        {
+            var thumb = new Border
+            {
+                Width = 15,
+                Height = 15,
+                CornerRadius = new CornerRadius(7.5),
+                Background = Brushes.White,
+                HorizontalAlignment = isOn ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(1.8, 0, 1.8, 0),
+                Effect = new DropShadowEffect
+                {
+                    Color = Colors.Black,
+                    BlurRadius = 3,
+                    ShadowDepth = 1,
+                    Opacity = 0.30
+                }
+            };
+
+            var track = new Border
+            {
+                Width = 34,
+                Height = 19,
+                CornerRadius = new CornerRadius(9.5),
+                Background = isOn ? AlphaBrush(EmeraldColor, 0.88) : WhiteAlpha(0.14),
+                BorderBrush = isOn ? EmeraldBrush : WhiteAlpha(0.24),
+                BorderThickness = new Thickness(0.85),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 0, 0, 0),
+                Child = thumb
+            };
+
+            var textCol = new StackPanel
+            {
+                Orientation = Orientation.Vertical,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            textCol.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontFamily = UiFont,
+                FontSize = 11.4,
+                FontWeight = FontWeights.Medium,
+                Foreground = TextPrimaryBrush,
+                TextWrapping = TextWrapping.Wrap
+            });
+            if (!string.IsNullOrWhiteSpace(subtitle))
+            {
+                textCol.Children.Add(new TextBlock
+                {
+                    Text = subtitle,
+                    FontFamily = UiFont,
+                    FontSize = 9.8,
+                    Foreground = TextMutedBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 1.5, 0, 0)
+                });
+            }
+
+            var dock = new DockPanel { LastChildFill = true };
+            DockPanel.SetDock(track, Dock.Right);
+            dock.Children.Add(track);
+            dock.Children.Add(textCol);
+
+            var wrapper = new Border
+            {
+                Background = Brushes.Transparent,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Tag = "Interactive",
+                Child = dock
+            };
+            wrapper.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                onToggle(!isOn);
+            };
+            return wrapper;
         }
     }
 }

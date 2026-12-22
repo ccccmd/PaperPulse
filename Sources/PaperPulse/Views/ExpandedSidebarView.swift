@@ -105,35 +105,57 @@ public struct ExpandedSidebarView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 }
 
-                // Floating Emerald Toast Feedback (positioned cleanly above bottom footer bar with safe horizontal margin)
+                // Floating Emerald Toast Feedback (supports interactive 1-click Undo on destructive actions)
                 if let toast = store.toastMessage {
                     VStack {
                         Spacer()
                         HStack(spacing: 6) {
-                            Image(systemName: "checkmark.circle.fill")
+                            Image(systemName: store.canUndoDelete ? "arrow.uturn.backward.circle.fill" : "checkmark.circle.fill")
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(GlassTheme.emerald)
+                                .foregroundStyle(store.canUndoDelete ? GlassTheme.lockAmber : GlassTheme.emerald)
                             Text(toast)
                                 .font(.system(size: 11, weight: .medium))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                                 .foregroundStyle(GlassTheme.textPrimary)
+
+                            if store.canUndoDelete {
+                                Button {
+                                    HapticEngine.alignmentClick()
+                                    withAnimation(GlassTheme.quintOutAnimation) {
+                                        _ = store.undoLastDelete()
+                                    }
+                                } label: {
+                                    Text("撤销 ⌘Z")
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .foregroundStyle(Color(red: 0.04, green: 0.14, blue: 0.06))
+                                        .padding(.horizontal, 7.5)
+                                        .padding(.vertical, 2.5)
+                                        .background(Capsule(style: .continuous).fill(GlassTheme.emerald))
+                                }
+                                .buttonStyle(GlassPressButtonStyle())
+                            }
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6.5)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(Color(red: 0.05, green: 0.06, blue: 0.07).opacity(0.92))
+                                .fill(Color(red: 0.05, green: 0.06, blue: 0.07).opacity(0.94))
                                 .overlay(
                                     Capsule(style: .continuous)
-                                        .strokeBorder(GlassTheme.emerald.opacity(0.45), lineWidth: 0.9)
+                                        .strokeBorder(
+                                            (store.canUndoDelete ? GlassTheme.lockAmber : GlassTheme.emerald).opacity(0.52),
+                                            lineWidth: 0.9
+                                        )
                                 )
                         )
-                        .shadow(color: .black.opacity(0.28), radius: 6, x: 0, y: 3)
+                        .shadow(color: .black.opacity(0.32), radius: 7, x: 0, y: 3)
                         .padding(.horizontal, 14)
                         .padding(.bottom, 50)
                     }
-                    .allowsHitTesting(false)
+                    .allowsHitTesting(store.canUndoDelete)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
@@ -1028,114 +1050,112 @@ public struct ExpandedSidebarView: View {
         let isSprinting = store.isSprinting(item)
         let maskPersonal = store.isPrivacyMaskActive && item.category == .personalRevision
 
-        Button {
-            HapticEngine.subtleTick()
-            withAnimation(GlassTheme.quintOutAnimation) {
-                if store.pinnedItem?.id == item.id {
-                    store.pinnedItem = nil
-                } else {
-                    store.pinnedItem = item
-                    interactionState.triggerDetailChoreography(for: item.id)
+        let watched = store.isWatched(item)
+        let showQuickWatch = item.category != .personalRevision && (watched || isHovered)
+
+        HStack(spacing: 5) {
+            Button {
+                HapticEngine.subtleTick()
+                withAnimation(GlassTheme.quintOutAnimation) {
+                    if store.pinnedItem?.id == item.id {
+                        store.pinnedItem = nil
+                    } else {
+                        store.pinnedItem = item
+                        interactionState.triggerDetailChoreography(for: item.id)
+                    }
                 }
-            }
-        } label: {
-            HStack(spacing: 7) {
-                CCFRankBadge(rank: item.rank)
+            } label: {
+                HStack(spacing: 7) {
+                    CCFRankBadge(rank: item.rank)
 
-                VStack(alignment: .leading, spacing: 1.5) {
-                    HStack(spacing: 4) {
-                        Text(item.abbr)
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .foregroundStyle(GlassTheme.textPrimary)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        HStack(spacing: 4) {
+                            Text(item.abbr)
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .foregroundStyle(GlassTheme.textPrimary)
+                                .lineLimit(1)
+
+                            if let yr = item.yearLabel {
+                                Text("'\(yr.suffix(2))")
+                                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .foregroundStyle(GlassTheme.textMuted)
+                            }
+
+                            if isSprinting {
+                                Image(systemName: "flame.fill")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(GlassTheme.lockAmber)
+                            }
+
+                            if hardAbsLock {
+                                Text("摘要锁")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .foregroundStyle(GlassTheme.lockAmber)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 0.5)
+                                    .background(Capsule().fill(GlassTheme.lockAmber.opacity(0.16)))
+                            } else if item.isExtended {
+                                Text("延期")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .foregroundStyle(GlassTheme.emerald)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 0.5)
+                                    .background(Capsule().fill(GlassTheme.emerald.opacity(0.16)))
+                            }
+                        }
+
+                        Text(maskPersonal ? "🔒 在投稿件（组会隐私保护中）" : rowSubtitle(for: item))
+                            .font(.system(size: 10, weight: .regular))
+                            .foregroundStyle(GlassTheme.textSecondary)
                             .lineLimit(1)
-
-                        if let yr = item.yearLabel {
-                            Text("'\(yr.suffix(2))")
-                                .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .foregroundStyle(GlassTheme.textMuted)
-                        }
-
-                        if isSprinting {
-                            Image(systemName: "flame.fill")
-                                .font(.system(size: 9))
-                                .foregroundStyle(GlassTheme.lockAmber)
-                        } else if store.isWatched(item) {
-                            Image(systemName: "star.fill")
-                                .font(.system(size: 8.5))
-                                .foregroundStyle(GlassTheme.rankAGold)
-                        }
-
-                        if hardAbsLock {
-                            Text("摘要锁")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .foregroundStyle(GlassTheme.lockAmber)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 0.5)
-                                .background(Capsule().fill(GlassTheme.lockAmber.opacity(0.16)))
-                        } else if item.isExtended {
-                            Text("延期")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .foregroundStyle(GlassTheme.emerald)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 0.5)
-                                .background(Capsule().fill(GlassTheme.emerald.opacity(0.16)))
-                        }
                     }
 
-                    Text(maskPersonal ? "🔒 在投稿件（组会隐私保护中）" : rowSubtitle(for: item))
-                        .font(.system(size: 10, weight: .regular))
-                        .foregroundStyle(GlassTheme.textSecondary)
-                        .lineLimit(1)
-                }
+                    Spacer(minLength: 4)
 
-                Spacer(minLength: 4)
+                    // Optical Caustic Countdown Readout (crisp high-contrast numerals + micro status dot instead of heavy red fill)
+                    if let target = item.targetDate {
+                        HStack(spacing: 4.5) {
+                            if urgent || hardAbsLock {
+                                Circle()
+                                    .fill(hardAbsLock ? GlassTheme.lockAmber : GlassTheme.urgentCoral)
+                                    .frame(width: 5, height: 5)
+                                    .shadow(color: hardAbsLock ? GlassTheme.lockAmber : GlassTheme.urgentCoral, radius: 3)
+                            }
 
-                // Optical Caustic Countdown Readout (crisp high-contrast numerals + micro status dot instead of heavy red fill)
-                if let target = item.targetDate {
-                    HStack(spacing: 4.5) {
-                        if urgent || hardAbsLock {
-                            Circle()
-                                .fill(hardAbsLock ? GlassTheme.lockAmber : GlassTheme.urgentCoral)
-                                .frame(width: 5, height: 5)
-                                .shadow(color: hardAbsLock ? GlassTheme.lockAmber : GlassTheme.urgentCoral, radius: 3)
+                            Text(DeadlineTimeEngine.formatCompactCountdown(to: target, from: store.now))
+                                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                                .lineLimit(1)
+                                .foregroundStyle(
+                                    hardAbsLock
+                                    ? GlassTheme.lockAmber
+                                    : (urgent
+                                       ? Color.white
+                                       : (item.category == .notificationAndRebuttal ? GlassTheme.emerald : GlassTheme.textPrimary.opacity(0.90)))
+                                )
                         }
-
-                        Text(DeadlineTimeEngine.formatCompactCountdown(to: target, from: store.now))
-                            .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                            .lineLimit(1)
-                            .foregroundStyle(
-                                hardAbsLock
-                                ? GlassTheme.lockAmber
-                                : (urgent
-                                   ? Color.white
-                                   : (item.category == .notificationAndRebuttal ? GlassTheme.emerald : GlassTheme.textPrimary.opacity(0.90)))
-                            )
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 6.5)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.white.opacity(urgent ? 0.09 : 0.04))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(
-                                        hardAbsLock
-                                        ? GlassTheme.lockAmber.opacity(0.48)
-                                        : (urgent ? GlassTheme.urgentCoral.opacity(0.45) : Color.white.opacity(0.08)),
-                                        lineWidth: 0.8
-                                    )
-                            )
-                    )
-                } else {
-                    // Status pill when work is under review / accepted without an active countdown
-                    if let work = item.workProject {
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.white.opacity(urgent ? 0.09 : 0.04))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(
+                                            hardAbsLock
+                                            ? GlassTheme.lockAmber.opacity(0.48)
+                                            : (urgent ? GlassTheme.urgentCoral.opacity(0.45) : Color.white.opacity(0.08)),
+                                            lineWidth: 0.8
+                                        )
+                                )
+                        )
+                    } else if let work = item.workProject {
                         Text(work.isArchived ? "已归档" : work.currentStatusText)
                             .font(.system(size: 10, weight: .semibold))
                             .lineLimit(1)
@@ -1155,40 +1175,56 @@ public struct ExpandedSidebarView: View {
                             .foregroundStyle(GlassTheme.textMuted)
                     }
                 }
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                ZStack {
-                    if isHovered {
-                        slidingFrostedPill
-                            .matchedGeometryEffect(id: "SlidingHoverPill", in: hoverNamespace)
-                    } else if isPinned {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(GlassTheme.emerald.opacity(0.13))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(GlassTheme.emerald.opacity(0.45), lineWidth: 0.85)
-                            )
-                    } else if urgent {
-                        // Subtle localized optical caustic refraction on urgent row edge
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        GlassTheme.urgentCoral.opacity(0.09),
-                                        Color.clear
-                                    ],
-                                    startPoint: .leading,
-                                    endPoint: .center
-                                )
-                            )
+            .buttonStyle(.plain)
+
+            if showQuickWatch {
+                Button {
+                    HapticEngine.subtleTick()
+                    withAnimation(GlassTheme.quintOutAnimation) {
+                        store.toggleWatch(item)
                     }
+                } label: {
+                    Image(systemName: watched ? "star.fill" : "star")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(watched ? GlassTheme.rankAGold : GlassTheme.textMuted)
+                        .frame(width: 19, height: 19)
+                        .contentShape(Rectangle())
                 }
-            )
-            .contentShape(Rectangle())
+                .buttonStyle(GlassPressButtonStyle())
+                .help(watched ? "取消关注 \(item.abbr)" : "一键关注 \(item.abbr)")
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            ZStack {
+                if isHovered {
+                    slidingFrostedPill
+                        .matchedGeometryEffect(id: "SlidingHoverPill", in: hoverNamespace)
+                } else if isPinned {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(GlassTheme.emerald.opacity(0.13))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(GlassTheme.emerald.opacity(0.45), lineWidth: 0.85)
+                        )
+                } else if urgent {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    GlassTheme.urgentCoral.opacity(0.09),
+                                    Color.clear
+                                ],
+                                startPoint: .leading,
+                                endPoint: .center
+                            )
+                        )
+                }
+            }
+        )
         .onHover { inside in
             withAnimation(GlassTheme.quintOutAnimation) {
                 if inside {
@@ -1441,11 +1477,36 @@ public struct ExpandedSidebarView: View {
     }
 
     private func emptySectionHint(for section: SidebarSection) -> some View {
-        Text(section == .revisions ? "点击上方新建你的某项科研工作，完整记录初投、Rebuttal、转投、返修到录用的每一步历程" : "当前筛选条件下暂无匹配条目")
-            .font(.system(size: 10.5))
-            .foregroundStyle(GlassTheme.textMuted)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(section == .revisions
+                 ? "点击上方新建你的某项科研工作，完整记录初投、Rebuttal、转投、返修到录用的每一步历程"
+                 : "当前筛选条件下暂无匹配条目")
+                .font(.system(size: 10.5))
+                .foregroundStyle(GlassTheme.textMuted)
+
+            if section != .revisions && store.hasCustomFilterOrSearch {
+                Button {
+                    HapticEngine.subtleTick()
+                    withAnimation(GlassTheme.quintOutAnimation) {
+                        store.resetAllFiltersAndSearch()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 9.2, weight: .bold))
+                        Text("一键重置搜索与学科/等级筛选")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundStyle(GlassTheme.emerald)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(GlassTheme.emerald.opacity(0.14)))
+                }
+                .buttonStyle(GlassPressButtonStyle())
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
     }
 
     // MARK: - Bottom Action Strip
@@ -1453,9 +1514,12 @@ public struct ExpandedSidebarView: View {
     private var bottomActionStrip: some View {
         HStack(spacing: 6) {
             Button {
-                store.isShowingDomainPopover = false
-                store.isShowingAddRevision = false
-                store.isShowingSettings = true
+                HapticEngine.subtleTick()
+                withAnimation(GlassTheme.quintOutAnimation) {
+                    store.isShowingDomainPopover = false
+                    store.isShowingAddRevision = false
+                    store.isShowingSettings = true
+                }
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "gearshape")
@@ -1470,30 +1534,42 @@ public struct ExpandedSidebarView: View {
                 .padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.05)))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GlassPressButtonStyle())
 
             Button {
+                HapticEngine.subtleTick()
                 Task { await store.refreshRemoteFeeds(silent: false) }
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 11))
-                    Text(store.isSyncing ? "同步中..." : "刷新数据")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 10.8, weight: .semibold))
+                        .rotationEffect(.degrees(store.isSyncing ? 360 : 0))
+                        .animation(
+                            store.isSyncing
+                                ? .linear(duration: 0.9).repeatForever(autoreverses: false)
+                                : .default,
+                            value: store.isSyncing
+                        )
+                    Text(store.isSyncing ? "同步中..." : "刷新 · \(store.syncStatusLabel)")
+                        .font(.system(size: 10.8, weight: .medium))
                         .lineLimit(1)
                 }
                 .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(store.isSyncing ? GlassTheme.emerald : GlassTheme.textSecondary)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 9.5)
                 .padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.05)))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GlassPressButtonStyle())
+            .help("数据源状态：\(store.syncStatusLabel)，点击立即同步最新 CCF 会议与特刊数据")
 
-            Spacer()
+            Spacer(minLength: 2)
 
             Button {
-                store.openQuickAddRevision()
+                HapticEngine.subtleTick()
+                withAnimation(GlassTheme.quintOutAnimation) {
+                    store.openQuickAddRevision()
+                }
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .bold))
@@ -1501,7 +1577,7 @@ public struct ExpandedSidebarView: View {
                     .frame(width: 27, height: 27)
                     .background(Circle().fill(GlassTheme.emerald))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GlassPressButtonStyle())
             .help("新增在投论文 / 返修截止日")
         }
         .padding(.horizontal, 14)

@@ -2,6 +2,7 @@ import Foundation
 import PaperPulseCore
 
 @main
+@MainActor
 struct PaperPulseTestRunner {
     private static var passed = 0
     private static var failed = 0
@@ -603,6 +604,221 @@ struct PaperPulseTestRunner {
         check(!seamNoiseOnAdjacentMonitor.shouldAnticipate && !seamNoiseOnAdjacentMonitor.shouldUntuck &&
               trueEdgeHover.shouldAnticipate && trueEdgeHover.shouldUntuck,
               "Multi-monitor internal seam bounds prevent adjacent-screen cursor movement from falsely untucking docked edge handle")
+
+        // 16. V2.5 4-Role Audit Enhancements: Bezier Laser Curve Lock, +-5d Collision Radar, Portable Cross-Platform Backup, Instant Undo, Metadata Edit & Keyboard Nav
+        let bezQuarter = MotionEffectsMath.horizontalTangentBezierPoint(p0X: 0, p0Y: 80, p1X: 100, p1Y: 20, t: 0.25)
+        let bezHalf = MotionEffectsMath.sparklineBezierPoint(points: [(0, 80), (100, 20)], progress: 0.50)
+        // Linear chord at t=0.25 would be y=65.0; true horizontal-tangent cubic Bezier is y=70.625 (>5pt difference!)
+        check(abs(bezQuarter.y - 70.625) < 0.01 && abs((bezHalf?.x ?? 0) - 50.0) < 0.01 && abs((bezHalf?.y ?? 0) - 50.0) < 0.01,
+              "Sparkline laser orb locks onto exact horizontal-tangent Cubic Bezier curve (y=70.625 at t=0.25 vs detached 65.0 chord)")
+
+        let colNow = Date()
+        let inspectedTarget = TrackedDisplayItem(
+            id: "conf-AI-icml27",
+            watchKey: "conf:AI:ICML",
+            category: .conferenceSubmission,
+            abbr: "ICML",
+            fullName: "International Conference on Machine Learning",
+            yearLabel: "2027",
+            domain: .AI,
+            rank: .A,
+            coreRank: "A*",
+            thcplRank: "A",
+            milestoneKind: .paperDeadline,
+            roundComment: nil,
+            targetDate: colNow.addingTimeInterval(10 * 86400),
+            rawTimezone: "AoE",
+            place: nil,
+            dateRangeText: nil,
+            link: "https://icml.cc",
+            cfpLink: nil,
+            publisher: nil,
+            journalFirstNote: nil,
+            cycleNote: nil,
+            isExtended: false,
+            stages: [],
+            acceptanceHistory: [],
+            openSpecialIssues: [],
+            revisionTask: nil
+        )
+        let collidingPersonal = TrackedDisplayItem(
+            id: "work-col-1",
+            watchKey: "work:col-1",
+            category: .personalRevision,
+            abbr: "TPAMI",
+            fullName: "Diffusive-KV",
+            yearLabel: nil,
+            domain: .AI,
+            rank: .A,
+            coreRank: nil,
+            thcplRank: nil,
+            milestoneKind: .personalRevision,
+            roundComment: "大修返修中",
+            targetDate: colNow.addingTimeInterval(12 * 86400),
+            rawTimezone: "UTC+8",
+            place: nil,
+            dateRangeText: nil,
+            link: "https://computer.org",
+            cfpLink: nil,
+            publisher: nil,
+            journalFirstNote: nil,
+            cycleNote: nil,
+            isExtended: false,
+            stages: [],
+            acceptanceHistory: [],
+            openSpecialIssues: [],
+            revisionTask: nil
+        )
+        let sameWatchSibling = TrackedDisplayItem(
+            id: "conf-AI-icml27-reb",
+            watchKey: "conf:AI:ICML",
+            category: .notificationAndRebuttal,
+            abbr: "ICML",
+            fullName: "ICML Rebuttal",
+            yearLabel: "2027",
+            domain: .AI,
+            rank: .A,
+            coreRank: nil,
+            thcplRank: nil,
+            milestoneKind: .rebuttalDeadline,
+            roundComment: nil,
+            targetDate: colNow.addingTimeInterval(11 * 86400),
+            rawTimezone: "AoE",
+            place: nil,
+            dateRangeText: nil,
+            link: "https://icml.cc",
+            cfpLink: nil,
+            publisher: nil,
+            journalFirstNote: nil,
+            cycleNote: nil,
+            isExtended: false,
+            stages: [],
+            acceptanceHistory: [],
+            openSpecialIssues: [],
+            revisionTask: nil
+        )
+        let farFutureConf = TrackedDisplayItem(
+            id: "conf-DB-vldb27",
+            watchKey: "conf:DB:VLDB",
+            category: .conferenceSubmission,
+            abbr: "VLDB",
+            fullName: "VLDB",
+            yearLabel: "2027",
+            domain: .DB,
+            rank: .A,
+            coreRank: nil,
+            thcplRank: nil,
+            milestoneKind: .paperDeadline,
+            roundComment: nil,
+            targetDate: colNow.addingTimeInterval(22 * 86400),
+            rawTimezone: "AoE",
+            place: nil,
+            dateRangeText: nil,
+            link: "https://vldb.org",
+            cfpLink: nil,
+            publisher: nil,
+            journalFirstNote: nil,
+            cycleNote: nil,
+            isExtended: false,
+            stages: [],
+            acceptanceHistory: [],
+            openSpecialIssues: [],
+            revisionTask: nil
+        )
+        let detectedCollisions = WorkspaceBackupAndCollisionEngine.detectCollisions(
+            for: inspectedTarget,
+            candidates: [inspectedTarget, collidingPersonal, sameWatchSibling, farFutureConf],
+            now: colNow
+        )
+        check(detectedCollisions.count == 1 && detectedCollisions[0].otherItemID == "work-col-1" && detectedCollisions[0].isPersonalWork,
+              "Deadline Collision Radar detects +-5d crunch-week collision with personal work while ignoring same-watchKey & >5d items")
+
+        // Isolated store tests for Undo Snapshot, Edit Work Metadata, Portable Backup Round-Trip, Keyboard Nav & Filter Reset
+        let tmpStoreDir = FileManager.default.temporaryDirectory.appendingPathComponent("PaperPulseV25Test-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: tmpStoreDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpStoreDir) }
+
+        let isoService = CCFDataService(storageDirectory: tmpStoreDir)
+        let isoStore = CCFDataStore(service: isoService, enableBackgroundNetworking: false)
+        defer { isoStore.invalidateTimers() }
+
+        let createdWork = isoStore.createResearchWork(
+            title: "Original Draft Title",
+            venueAbbr: "ASPLOS",
+            domain: .DS,
+            rank: .A,
+            initialKind: .drafting,
+            nextDeadline: colNow.addingTimeInterval(20 * 86400)
+        )
+        let newDDL = colNow.addingTimeInterval(35 * 86400)
+        isoStore.updateResearchWorkMetadata(
+            workID: createdWork.id,
+            title: "Refined CXL-Memory Title",
+            venueAbbr: "OSDI",
+            domain: .DS,
+            rank: .A,
+            nextDeadline: newDDL
+        )
+        check(isoStore.researchWorks.first?.title == "Refined CXL-Memory Title" &&
+              isoStore.researchWorks.first?.currentVenueAbbr == "OSDI" &&
+              isoStore.researchWorks.first?.venueTrailSummary == "OSDI",
+              "updateResearchWorkMetadata cleanly renames work title, venue, and single-step drafting trail without phantom transfer")
+
+        isoStore.appendJourneyEvent(
+            toWorkID: createdWork.id,
+            kind: .majorRevision,
+            venueAbbr: "TOCS",
+            domain: .DS,
+            rank: .A,
+            reviewScores: "R1: Minor, R2: Major",
+            note: "Add tail-latency evaluation"
+        )
+        let secondEvID = isoStore.researchWorks[0].latestEvent!.id
+        isoStore.deleteJourneyEvent(workID: createdWork.id, eventID: secondEvID)
+        check(isoStore.researchWorks[0].events.count == 1 && isoStore.canUndoDelete,
+              "Deleting a journey event arms 6.5s Instant Undo Snapshot")
+        let undoneEvent = isoStore.undoLastDelete()
+        check(undoneEvent && isoStore.researchWorks[0].events.count == 2 && !isoStore.canUndoDelete,
+              "undoLastDelete() restores deleted journey event losslessly")
+
+        isoStore.deleteResearchWork(createdWork.id)
+        check(isoStore.researchWorks.isEmpty && isoStore.canUndoDelete,
+              "deleteResearchWork removes work and arms Instant Undo Snapshot")
+        let undoneWork = isoStore.undoLastDelete()
+        check(undoneWork && isoStore.researchWorks.count == 1 && isoStore.researchWorks[0].title == "Refined CXL-Memory Title",
+              "undoLastDelete() restores deleted ResearchWorkProject with full multi-step history")
+
+        isoStore.preferences.watchedVenueKeys.insert("conf:DS:OSDI")
+        if let backupData = try? isoStore.exportPortableBackupData() {
+            // Simulate cross-platform Windows PascalCase enum Kind ("MajorRevision") inside JSON
+            let rawStr = String(data: backupData, encoding: .utf8)!.replacingOccurrences(of: "\"majorRevision\"", with: "\"MajorRevision\"")
+            let crossPlatformData = rawStr.data(using: .utf8)!
+
+            let targetDir = tmpStoreDir.appendingPathComponent("restored")
+            let restoredStore = CCFDataStore(service: CCFDataService(storageDirectory: targetDir), enableBackgroundNetworking: false)
+            defer { restoredStore.invalidateTimers() }
+            let res = try? restoredStore.importPortableBackupData(crossPlatformData)
+            check(res?.importedWorks == 1 &&
+                  restoredStore.researchWorks.first?.events.count == 2 &&
+                  restoredStore.researchWorks.first?.latestEvent?.kind == .majorRevision &&
+                  restoredStore.preferences.watchedVenueKeys.contains("conf:DS:OSDI"),
+                  "Portable Backup JSON exports & imports losslessly across macOS camelCase <-> Windows PascalCase schemas")
+        } else {
+            check(false, "exportPortableBackupData succeeded")
+        }
+
+        let firstNav = isoStore.moveKeyboardSelection(delta: 1)
+        let secondNav = isoStore.moveKeyboardSelection(delta: 1)
+        check(firstNav != nil && secondNav != nil && isoStore.pinnedItem?.id == secondNav?.id,
+              "Keyboard navigation (↑/↓) steps cleanly across visible expanded items and updates pinnedItem")
+
+        isoStore.searchText = "nonexistent-xyz-query"
+        isoStore.focusOnlyDomain(.CG)
+        isoStore.recomputeAll()
+        check(isoStore.hasCustomFilterOrSearch, "hasCustomFilterOrSearch detects narrow search/domain subset")
+        isoStore.resetAllFiltersAndSearch()
+        check(!isoStore.hasCustomFilterOrSearch && isoStore.preferences.enabledDomains.count == 10 && isoStore.preferences.enabledRanks.count == 3,
+              "resetAllFiltersAndSearch restores empty search, all 10 CCF domains, and all 3 CCF tiers in 1 click")
 
         print("=== Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 {

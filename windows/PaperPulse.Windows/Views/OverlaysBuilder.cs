@@ -38,12 +38,28 @@ namespace PaperPulse.Windows.Views
             ReviewScores = string.Empty;
             Notes = string.Empty;
 
+            var editMetaId = store.EditingExistingWorkMetadataId;
+            var editMetaWork = !string.IsNullOrEmpty(editMetaId)
+                ? store.ResearchWorks.FirstOrDefault(w => w.Id == editMetaId)
+                : null;
+
             var editId = store.EditingWorkIdForNewEvent;
             var editWork = !string.IsNullOrEmpty(editId)
                 ? store.ResearchWorks.FirstOrDefault(w => w.Id == editId)
                 : null;
 
-            if (editWork != null)
+            if (editMetaWork != null)
+            {
+                WorkMode = 2;
+                SelectedWorkId = editMetaWork.Id;
+                PaperTitle = editMetaWork.Title;
+                VenueAbbr = editMetaWork.CurrentVenueAbbr;
+                Domain = editMetaWork.Domain;
+                Rank = editMetaWork.CurrentRank;
+                HasNextDeadline = editMetaWork.NextDeadline != null;
+                DeadlineDate = editMetaWork.NextDeadline?.LocalDateTime.Date ?? DateTime.Today.AddDays(30);
+            }
+            else if (editWork != null)
             {
                 WorkMode = 1;
                 SelectedWorkId = editWork.Id;
@@ -85,7 +101,9 @@ namespace PaperPulse.Windows.Views
             Action onRequestRebuild)
         {
             var activeWorks = store.ResearchWorks.Where(w => !w.IsArchived).ToList();
+            var editableWorks = store.ShowArchivedWorks ? store.ResearchWorks.ToList() : activeWorks;
             var isAppending = draft.WorkMode == 1 && activeWorks.Count > 0;
+            var isEditingMeta = draft.WorkMode == 2 && store.ResearchWorks.Count > 0;
 
             var outer = new DockPanel { Margin = new Thickness(15) };
 
@@ -105,6 +123,7 @@ namespace PaperPulse.Windows.Views
                 e.Handled = true;
                 store.IsShowingAddRevision = false;
                 store.EditingWorkIdForNewEvent = null;
+                store.EditingExistingWorkMetadataId = null;
                 onRequestRebuild();
             };
             DockPanel.SetDock(closeBtn, Dock.Right);
@@ -112,7 +131,9 @@ namespace PaperPulse.Windows.Views
 
             topBar.Children.Add(new TextBlock
             {
-                Text = isAppending ? "⑂ 记录工作新进展 / 转投" : "⊕ 新建科研工作投稿档案",
+                Text = isEditingMeta
+                    ? "✎ 修改科研工作信息"
+                    : (isAppending ? "⑂ 记录工作新进展 / 转投" : "⊕ 新建科研工作投稿档案"),
                 FontFamily = GlassTheme.UiFont,
                 FontSize = 13.8,
                 FontWeight = FontWeights.Bold,
@@ -148,6 +169,7 @@ namespace PaperPulse.Windows.Views
                 e.Handled = true;
                 store.IsShowingAddRevision = false;
                 store.EditingWorkIdForNewEvent = null;
+                store.EditingExistingWorkMetadataId = null;
                 onRequestRebuild();
             };
             Grid.SetColumn(cancelBorder, 0);
@@ -161,7 +183,7 @@ namespace PaperPulse.Windows.Views
                 Cursor = Cursors.Hand,
                 Child = new TextBlock
                 {
-                    Text = isAppending ? "记入投稿历程" : "建立工作档案",
+                    Text = isEditingMeta ? "保存修改" : (isAppending ? "记入投稿历程" : "建立工作档案"),
                     FontFamily = GlassTheme.UiFont,
                     FontSize = 12,
                     FontWeight = FontWeights.Bold,
@@ -187,7 +209,20 @@ namespace PaperPulse.Windows.Views
                 }
                 var evOffset = new DateTimeOffset(draft.EventDate.Date, TimeZoneInfo.Local.GetUtcOffset(draft.EventDate.Date));
 
-                if (isAppending)
+                if (isEditingMeta)
+                {
+                    var targetId = string.IsNullOrEmpty(draft.SelectedWorkId)
+                        ? (store.EditingExistingWorkMetadataId ?? store.ResearchWorks[0].Id)
+                        : draft.SelectedWorkId;
+                    store.UpdateResearchWorkMetadata(
+                        targetId,
+                        draft.PaperTitle,
+                        finalVenue,
+                        draft.Domain,
+                        draft.Rank,
+                        nextDdl);
+                }
+                else if (isAppending)
                 {
                     var targetId = string.IsNullOrEmpty(draft.SelectedWorkId)
                         ? activeWorks[0].Id
@@ -223,6 +258,7 @@ namespace PaperPulse.Windows.Views
 
                 store.IsShowingAddRevision = false;
                 store.EditingWorkIdForNewEvent = null;
+                store.EditingExistingWorkMetadataId = null;
                 onRequestRebuild();
             };
             Grid.SetColumn(submitBorder, 2);
@@ -233,35 +269,57 @@ namespace PaperPulse.Windows.Views
             // Scrollable Form Body
             var form = new StackPanel { Orientation = Orientation.Vertical };
 
-            if (activeWorks.Count > 0)
+            if (activeWorks.Count > 0 || isEditingMeta)
             {
                 var modeGrid = new Grid { Margin = new Thickness(0, 0, 0, 9) };
                 modeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                modeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
-                modeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                modeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
+                modeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) });
+                modeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
+                modeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.95, GridUnitType.Star) });
 
-                var m0 = CreateModeTab("新建科研工作", draft.WorkMode == 0, () => { draft.WorkMode = 0; onRequestRebuild(); });
-                var m1 = CreateModeTab("已有工作新进展/转投", draft.WorkMode == 1, () =>
+                var m0 = CreateModeTab("新建工作", draft.WorkMode == 0, () => { draft.WorkMode = 0; onRequestRebuild(); });
+                var m1 = CreateModeTab("记新进展/转投", draft.WorkMode == 1, () =>
                 {
+                    if (activeWorks.Count == 0) return;
                     draft.WorkMode = 1;
                     var w = activeWorks.FirstOrDefault(x => x.Id == draft.SelectedWorkId) ?? activeWorks[0];
                     draft.SelectedWorkId = w.Id;
+                    draft.PaperTitle = w.Title;
                     draft.VenueAbbr = w.CurrentVenueAbbr;
                     draft.Domain = w.Domain;
                     draft.Rank = w.CurrentRank;
                     onRequestRebuild();
                 });
+                var m2 = CreateModeTab("修改信息", draft.WorkMode == 2, () =>
+                {
+                    var pool = store.ResearchWorks;
+                    if (pool.Count == 0) return;
+                    draft.WorkMode = 2;
+                    var w = pool.FirstOrDefault(x => x.Id == draft.SelectedWorkId) ?? pool[0];
+                    draft.SelectedWorkId = w.Id;
+                    draft.PaperTitle = w.Title;
+                    draft.VenueAbbr = w.CurrentVenueAbbr;
+                    draft.Domain = w.Domain;
+                    draft.Rank = w.CurrentRank;
+                    draft.HasNextDeadline = w.NextDeadline != null;
+                    if (w.NextDeadline.HasValue) draft.DeadlineDate = w.NextDeadline.Value.LocalDateTime.Date;
+                    onRequestRebuild();
+                });
                 Grid.SetColumn(m0, 0);
                 Grid.SetColumn(m1, 2);
+                Grid.SetColumn(m2, 4);
                 modeGrid.Children.Add(m0);
                 modeGrid.Children.Add(m1);
+                modeGrid.Children.Add(m2);
                 form.Children.Add(modeGrid);
             }
 
-            if (isAppending)
+            if (isAppending || (isEditingMeta && editableWorks.Count > 1))
             {
-                form.Children.Add(SectionLabel("选择要推进的科研工作"));
-                foreach (var work in activeWorks)
+                var pickerPool = isEditingMeta ? editableWorks : activeWorks;
+                form.Children.Add(SectionLabel(isEditingMeta ? "选择要修改的工作档案" : "选择要推进的科研工作"));
+                foreach (var work in pickerPool)
                 {
                     var sel = draft.SelectedWorkId == work.Id;
                     var row = new DockPanel { LastChildFill = false };
@@ -300,15 +358,22 @@ namespace PaperPulse.Windows.Views
                     {
                         e.Handled = true;
                         draft.SelectedWorkId = captured.Id;
+                        draft.PaperTitle = captured.Title;
                         draft.VenueAbbr = captured.CurrentVenueAbbr;
                         draft.Domain = captured.Domain;
                         draft.Rank = captured.CurrentRank;
+                        if (isEditingMeta)
+                        {
+                            draft.HasNextDeadline = captured.NextDeadline != null;
+                            if (captured.NextDeadline.HasValue) draft.DeadlineDate = captured.NextDeadline.Value.LocalDateTime.Date;
+                        }
                         onRequestRebuild();
                     };
                     form.Children.Add(box);
                 }
             }
-            else
+
+            if (!isAppending)
             {
                 form.Children.Add(SectionLabel("科研工作简称 / 论文标题"));
                 var titleBox = CreateGlassTextBox(draft.PaperTitle, "例如 GraphRAG: 面向知识密集推理的检索增强", val => draft.PaperTitle = val);
@@ -316,33 +381,36 @@ namespace PaperPulse.Windows.Views
                 form.Children.Add(titleBox);
             }
 
-            // Event Kind Picker
-            form.Children.Add(SectionLabel("本次投稿里程碑节点"));
-            var kindWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-            foreach (var kind in SubmissionEventKindExtensions.AllKinds)
+            // Event Kind Picker (only when creating or appending an event)
+            if (!isEditingMeta)
             {
-                var sel = draft.EventKind == kind;
-                var chip = CreateSelectChip(kind.Label(), sel, GlassTheme.EmeraldColor, () =>
+                form.Children.Add(SectionLabel("本次投稿里程碑节点"));
+                var kindWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+                foreach (var kind in SubmissionEventKindExtensions.AllKinds)
                 {
-                    draft.EventKind = kind;
-                    draft.HasNextDeadline = kind.ExpectsFollowUpDeadline();
-                    if (kind.ExpectsFollowUpDeadline())
+                    var sel = draft.EventKind == kind;
+                    var chip = CreateSelectChip(kind.Label(), sel, GlassTheme.EmeraldColor, () =>
                     {
-                        if ((kind == SubmissionEventKind.Drafting || kind == SubmissionEventKind.AbstractRegistered) &&
-                            store.SuggestedDeadline(draft.VenueAbbr) is { } sug && sug > DateTimeOffset.Now)
+                        draft.EventKind = kind;
+                        draft.HasNextDeadline = kind.ExpectsFollowUpDeadline();
+                        if (kind.ExpectsFollowUpDeadline())
                         {
-                            draft.DeadlineDate = sug.LocalDateTime.Date;
+                            if ((kind == SubmissionEventKind.Drafting || kind == SubmissionEventKind.AbstractRegistered) &&
+                                store.SuggestedDeadline(draft.VenueAbbr) is { } sug && sug > DateTimeOffset.Now)
+                            {
+                                draft.DeadlineDate = sug.LocalDateTime.Date;
+                            }
+                            else
+                            {
+                                draft.DeadlineDate = DateTime.Today.AddDays(kind.DefaultFollowUpDays());
+                            }
                         }
-                        else
-                        {
-                            draft.DeadlineDate = DateTime.Today.AddDays(kind.DefaultFollowUpDays());
-                        }
-                    }
-                    onRequestRebuild();
-                });
-                kindWrap.Children.Add(chip);
+                        onRequestRebuild();
+                    });
+                    kindWrap.Children.Add(chip);
+                }
+                form.Children.Add(kindWrap);
             }
-            form.Children.Add(kindWrap);
 
             // Target Venue + Dynamic Neutral Presets
             form.Children.Add(SectionLabel("当前目标会议 / 期刊"));
@@ -415,42 +483,40 @@ namespace PaperPulse.Windows.Views
             }
             form.Children.Add(rankRow);
 
-            // Manuscript ID & Review Scores
-            var metaGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-            metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
-            metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            var leftIdCol = new StackPanel();
-            leftIdCol.Children.Add(SectionLabel("稿件编号（可选）"));
-            leftIdCol.Children.Add(CreateGlassTextBox(draft.ManuscriptId, "#1402 / TPAMI-26-08", v => draft.ManuscriptId = v));
-            Grid.SetColumn(leftIdCol, 0);
-            metaGrid.Children.Add(leftIdCol);
-
-            var rightScoreCol = new StackPanel();
-            rightScoreCol.Children.Add(SectionLabel("审稿评分（可选）"));
-            rightScoreCol.Children.Add(CreateGlassTextBox(draft.ReviewScores, "例如 WA / WR / R", v => draft.ReviewScores = v));
-            Grid.SetColumn(rightScoreCol, 2);
-            metaGrid.Children.Add(rightScoreCol);
-            form.Children.Add(metaGrid);
-
-            // Next Deadline Toggle + Date Input
-            var ddlCheck = new CheckBox
+            // Manuscript ID & Review Scores (only when creating or appending an event)
+            if (!isEditingMeta)
             {
-                IsChecked = draft.HasNextDeadline,
-                Content = new TextBlock
+                var metaGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+                metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+                metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                var leftIdCol = new StackPanel();
+                leftIdCol.Children.Add(SectionLabel("稿件编号（可选）"));
+                leftIdCol.Children.Add(CreateGlassTextBox(draft.ManuscriptId, "#1402 / TPAMI-26-08", v => draft.ManuscriptId = v));
+                Grid.SetColumn(leftIdCol, 0);
+                metaGrid.Children.Add(leftIdCol);
+
+                var rightScoreCol = new StackPanel();
+                rightScoreCol.Children.Add(SectionLabel("审稿评分（可选）"));
+                rightScoreCol.Children.Add(CreateGlassTextBox(draft.ReviewScores, "例如 WA / WR / R", v => draft.ReviewScores = v));
+                Grid.SetColumn(rightScoreCol, 2);
+                metaGrid.Children.Add(rightScoreCol);
+                form.Children.Add(metaGrid);
+            }
+
+            // Next Deadline Optical Pill Switch + Date Input
+            var ddlSwitch = GlassTheme.CreatePillSwitch(
+                "设定下一步截稿 / 返修截止倒计时",
+                null,
+                draft.HasNextDeadline,
+                enabled =>
                 {
-                    Text = "设定下一步截稿 / 返修截止倒计时",
-                    FontFamily = GlassTheme.UiFont,
-                    FontSize = 11,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = GlassTheme.TextSecondaryBrush
-                },
-                Margin = new Thickness(0, 0, 0, 5)
-            };
-            ddlCheck.Checked += (_, _) => { draft.HasNextDeadline = true; onRequestRebuild(); };
-            ddlCheck.Unchecked += (_, _) => { draft.HasNextDeadline = false; onRequestRebuild(); };
-            form.Children.Add(ddlCheck);
+                    draft.HasNextDeadline = enabled;
+                    onRequestRebuild();
+                });
+            ddlSwitch.Margin = new Thickness(0, 0, 0, 6);
+            form.Children.Add(ddlSwitch);
 
             if (draft.HasNextDeadline)
             {
@@ -462,9 +528,12 @@ namespace PaperPulse.Windows.Views
                 form.Children.Add(dateBox);
             }
 
-            // Notes
-            form.Children.Add(SectionLabel("审稿意见要点 / 阶段复盘备忘（可选）"));
-            form.Children.Add(CreateGlassTextBox(draft.Notes, "例如 Reviewer 2 建议补充消融实验与显著性检验", v => draft.Notes = v));
+            // Notes (only when creating or appending an event)
+            if (!isEditingMeta)
+            {
+                form.Children.Add(SectionLabel("审稿意见要点 / 阶段复盘备忘（可选）"));
+                form.Children.Add(CreateGlassTextBox(draft.Notes, "例如 Reviewer 2 建议补充消融实验与显著性检验", v => draft.Notes = v));
+            }
 
             outer.Children.Add(new ScrollViewer
             {
@@ -579,31 +648,19 @@ namespace PaperPulse.Windows.Views
             snapGrid.Children.Add(btnTuck);
             body.Children.Add(snapGrid);
 
-            var autoHideCheck = new CheckBox
-            {
-                IsChecked = store.Preferences.AutoHideWhenDocked,
-                Margin = new Thickness(0, 0, 0, 12),
-                Content = new TextBlock
+            var autoHideSwitch = GlassTheme.CreatePillSwitch(
+                "贴边时鼠标离开自动缩回边缘",
+                "缩回为屏幕边缘细玻璃条，鼠标移至屏幕边缘即自动滑出",
+                store.Preferences.AutoHideWhenDocked,
+                enabled =>
                 {
-                    Text = "贴边时鼠标离开自动缩回边缘（移近边缘即自动滑出）",
-                    FontFamily = GlassTheme.UiFont,
-                    FontSize = 11.2,
-                    Foreground = GlassTheme.TextPrimaryBrush,
-                    TextWrapping = TextWrapping.Wrap
-                }
-            };
-            autoHideCheck.Checked += (_, _) =>
-            {
-                store.Preferences.AutoHideWhenDocked = true;
-                if (store.Preferences.EdgeDockSide == EdgeDockSide.None) onSnapEdge(EdgeDockSide.Left);
-                store.SavePreferences();
-            };
-            autoHideCheck.Unchecked += (_, _) =>
-            {
-                store.Preferences.AutoHideWhenDocked = false;
-                store.SavePreferences();
-            };
-            body.Children.Add(autoHideCheck);
+                    store.Preferences.AutoHideWhenDocked = enabled;
+                    if (enabled && store.Preferences.EdgeDockSide == EdgeDockSide.None) onSnapEdge(EdgeDockSide.Left);
+                    store.SavePreferences();
+                    onRequestRebuild();
+                });
+            autoHideSwitch.Margin = new Thickness(0, 0, 0, 12);
+            body.Children.Add(autoHideSwitch);
 
             // 2. Pin Mode
             body.Children.Add(SectionLabel("桌面窗口停靠模式"));
@@ -679,32 +736,18 @@ namespace PaperPulse.Windows.Views
             body.Children.Add(slider);
 
             // 3b. Dynamic Pulse, Specular Optics & Celebration Motion Toggle + Instant Preview
-            var fxCheck = new CheckBox
-            {
-                IsChecked = store.Preferences.EnableDynamicEffects,
-                Margin = new Thickness(0, 0, 0, 6),
-                Content = new TextBlock
+            var fxSwitch = GlassTheme.CreatePillSwitch(
+                "开启灵动脉搏与光学追光动效",
+                "含实时心电脉冲、光标追随玻璃折射、数字翻牌与录用流光礼花（后台隐藏时自动 0 功耗休眠）",
+                store.Preferences.EnableDynamicEffects,
+                enabled =>
                 {
-                    Text = "开启灵动脉搏与光学追光动效（心电扫描 / 鼠标玻璃折射 / 录用礼花）",
-                    FontFamily = GlassTheme.UiFont,
-                    FontSize = 11.2,
-                    Foreground = GlassTheme.TextPrimaryBrush,
-                    TextWrapping = TextWrapping.Wrap
-                }
-            };
-            fxCheck.Checked += (_, _) =>
-            {
-                store.Preferences.EnableDynamicEffects = true;
-                store.SavePreferences();
-                onRequestRebuild();
-            };
-            fxCheck.Unchecked += (_, _) =>
-            {
-                store.Preferences.EnableDynamicEffects = false;
-                store.SavePreferences();
-                onRequestRebuild();
-            };
-            body.Children.Add(fxCheck);
+                    store.Preferences.EnableDynamicEffects = enabled;
+                    store.SavePreferences();
+                    onRequestRebuild();
+                });
+            fxSwitch.Margin = new Thickness(0, 0, 0, 7);
+            body.Children.Add(fxSwitch);
 
             if (store.Preferences.EnableDynamicEffects)
             {
@@ -730,21 +773,18 @@ namespace PaperPulse.Windows.Views
             }
 
             // 4. Neutral Notification Toggle & Lead Days (ZERO SE bias!)
-            var notifyCheck = new CheckBox
-            {
-                IsChecked = store.Preferences.NotifyAllWatchedAndRevisions,
-                Margin = new Thickness(0, 0, 0, 10),
-                Content = new TextBlock
+            var notifySwitch = GlassTheme.CreatePillSwitch(
+                "开启已关注与个人在研节点系统托盘通知提醒",
+                "按下方提前天数及截稿前 3 小时自动推送 Windows 本地提醒",
+                store.Preferences.NotifyAllWatchedAndRevisions,
+                enabled =>
                 {
-                    Text = "开启已关注与个人在研节点系统托盘通知提醒",
-                    FontFamily = GlassTheme.UiFont,
-                    FontSize = 11.2,
-                    Foreground = GlassTheme.TextPrimaryBrush
-                }
-            };
-            notifyCheck.Checked += (_, _) => { store.Preferences.NotifyAllWatchedAndRevisions = true; store.SavePreferences(); };
-            notifyCheck.Unchecked += (_, _) => { store.Preferences.NotifyAllWatchedAndRevisions = false; store.SavePreferences(); };
-            body.Children.Add(notifyCheck);
+                    store.Preferences.NotifyAllWatchedAndRevisions = enabled;
+                    store.SavePreferences();
+                    onRequestRebuild();
+                });
+            notifySwitch.Margin = new Thickness(0, 0, 0, 10);
+            body.Children.Add(notifySwitch);
 
             body.Children.Add(SectionLabel("系统通知提前提醒天数"));
             var dayRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
@@ -776,7 +816,61 @@ namespace PaperPulse.Windows.Views
             var expBtn = CreateModeTab("📅 导出关注 .ics", false, onExportWatchlistIcs);
             expBtn.Padding = new Thickness(10, 6, 10, 6);
             actionRow.Children.Add(expBtn);
+            actionRow.Margin = new Thickness(0, 0, 0, 12);
             body.Children.Add(actionRow);
+
+            // 5. Cross-Machine Portable Workspace Backup & Restore (Windows <-> macOS)
+            body.Children.Add(SectionLabel("科研档案跨机备份与迁移 (Windows ↔ macOS)"));
+            var backupRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+            var exportJsonBtn = CreateModeTab("💾 导出备份 (.json)", true, () =>
+            {
+                try
+                {
+                    var json = store.ExportPortableBackupJson();
+                    var dlg = new SaveFileDialog
+                    {
+                        FileName = $"PaperPulse-Backup-{DateTime.Now:yyyy-MM-dd}.json",
+                        Filter = "PaperPulse 科研档案备份 (*.json)|*.json"
+                    };
+                    if (dlg.ShowDialog() == true)
+                    {
+                        File.WriteAllText(dlg.FileName, json, Encoding.UTF8);
+                        store.ShowToast($"已导出完整科研档案至 {Path.GetFileName(dlg.FileName)}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    store.ShowToast($"导出备份失败：{ex.Message}");
+                }
+            });
+            exportJsonBtn.Padding = new Thickness(10, 6, 10, 6);
+            exportJsonBtn.Margin = new Thickness(0, 0, 8, 0);
+            backupRow.Children.Add(exportJsonBtn);
+
+            var importJsonBtn = CreateModeTab("📂 导入恢复备份", false, () =>
+            {
+                var dlg = new OpenFileDialog
+                {
+                    Filter = "PaperPulse 科研档案备份 (*.json)|*.json",
+                    Title = "选择要恢复的 PaperPulse 备份文件"
+                };
+                if (dlg.ShowDialog() == true)
+                {
+                    try
+                    {
+                        var json = File.ReadAllText(dlg.FileName, Encoding.UTF8);
+                        store.ImportPortableBackupJson(json);
+                        onRequestRebuild();
+                    }
+                    catch
+                    {
+                        store.ShowToast("导入失败：无效的 PaperPulse 备份文件");
+                    }
+                }
+            });
+            importJsonBtn.Padding = new Thickness(10, 6, 10, 6);
+            backupRow.Children.Add(importJsonBtn);
+            body.Children.Add(backupRow);
 
             outer.Children.Add(new ScrollViewer
             {

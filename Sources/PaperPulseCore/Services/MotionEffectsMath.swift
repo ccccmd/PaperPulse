@@ -51,6 +51,43 @@ public enum MotionEffectsMath {
         return c >= 1.0 ? 1.0 : 1.0 - pow(2.0, -10.0 * c)
     }
 
+    /// 计算水平切线三次贝塞尔曲线 B(t) 上的精确坐标（用于历年录用率趋势折线与激光引导光点 100% 贴合）
+    public static func horizontalTangentBezierPoint(
+        p0X: Double,
+        p0Y: Double,
+        p1X: Double,
+        p1Y: Double,
+        t: Double
+    ) -> (x: Double, y: Double) {
+        let u = clamp01(t)
+        let inv = 1.0 - u
+        let midX = (p0X + p1X) * 0.5
+        let inv2 = inv * inv
+        let inv3 = inv2 * inv
+        let u2 = u * u
+        let u3 = u2 * u
+
+        let x = inv3 * p0X + 3.0 * inv2 * u * midX + 3.0 * inv * u2 * midX + u3 * p1X
+        let y = inv3 * p0Y + 3.0 * inv2 * u * p0Y + 3.0 * inv * u2 * p1Y + u3 * p1Y
+        return (x, y)
+    }
+
+    /// 在多段水平切线三次贝塞尔趋势线上按全局进度 progress ∈ [0, 1] 采样精确光点坐标
+    public static func sparklineBezierPoint(
+        points: [(x: Double, y: Double)],
+        progress: Double
+    ) -> (x: Double, y: Double)? {
+        guard !points.isEmpty else { return nil }
+        if points.count == 1 { return points[0] }
+        let p = clamp01(progress)
+        let scaled = Double(points.count - 1) * p
+        let segIdx = min(max(0, Int(floor(scaled))), points.count - 2)
+        let localT = scaled - Double(segIdx)
+        let a = points[segIdx]
+        let b = points[segIdx + 1]
+        return horizontalTangentBezierPoint(p0X: a.x, p0Y: a.y, p1X: b.x, p1Y: b.y, t: localT)
+    }
+
     /// 计算归一化心电图（P-Q-R-S-T）波形纵坐标（输入 xNorm ∈ [0, 1]，输出 y ∈ [-1.0, 1.0]，负值为向上波峰）
     public static func ecgNormalizedY(at xNorm: Double) -> Double {
         let x = clamp01(xNorm)

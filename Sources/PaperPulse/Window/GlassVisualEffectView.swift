@@ -54,10 +54,10 @@ public enum GlassTheme {
     public static let urgentCoral = Color(red: 1.000, green: 0.495, blue: 0.435)  // #FF7E6F
     public static let lockAmber = Color(red: 0.988, green: 0.765, blue: 0.282)    // #FCC348
 
-    /// 高对比度光学文本层级（确保亮色/深色壁纸下均满足 ≥ 4.5:1 阅读对比度）
+    /// 高对比度光学文本层级（确保亮色/深色壁纸下均满足 ≥ 4.5:1 WCAG AA 阅读对比度）
     public static let textPrimary = Color.white.opacity(0.97)
-    public static let textSecondary = Color.white.opacity(0.72)
-    public static let textMuted = Color.white.opacity(0.48)
+    public static let textSecondary = Color.white.opacity(0.78)
+    public static let textMuted = Color.white.opacity(0.60)
 
     /// 专业无回弹指数减速动效曲线（Ease-Out-Quint）
     public static var quintOutAnimation: Animation {
@@ -318,6 +318,159 @@ public struct EmeraldCountBadge: View {
                     Capsule(style: .continuous)
                         .fill(isUrgent ? GlassTheme.urgentCoral : GlassTheme.emerald)
                 )
+        }
+    }
+}
+
+// MARK: - Tactile Press Button Style, Custom Non-Activating Glass Pill Switch & Multi-Line Flow Wrap Layout
+
+public struct GlassPressButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// 专为 `.nonactivatingPanel` 定制的翡翠绿光学胶囊开关（彻底解决原生 AppKit NSSwitch 在非激活桌面悬浮窗内丢失翡翠绿着色、把开启态误渲染为灰色关闭态的视觉缺陷）
+public struct GlassPillSwitch: View {
+    public let title: String
+    public let subtitle: String?
+    @Binding public var isOn: Bool
+    public var titleFont: Font
+
+    public init(
+        title: String,
+        subtitle: String? = nil,
+        isOn: Binding<Bool>,
+        titleFont: Font = .system(size: 12, weight: .medium)
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self._isOn = isOn
+        self.titleFont = titleFont
+    }
+
+    public var body: some View {
+        Button {
+            HapticEngine.subtleTick()
+            withAnimation(GlassTheme.quintOutAnimation) {
+                isOn.toggle()
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(title)
+                        .font(titleFont)
+                        .foregroundStyle(GlassTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 10))
+                            .foregroundStyle(GlassTheme.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                Spacer(minLength: 6)
+
+                ZStack {
+                    Capsule(style: .continuous)
+                        .fill(isOn ? GlassTheme.emerald.opacity(0.88) : Color.white.opacity(0.14))
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    isOn ? GlassTheme.emerald : Color.white.opacity(0.24),
+                                    lineWidth: 0.85
+                                )
+                        )
+                        .frame(width: 34, height: 19)
+                        .shadow(color: isOn ? GlassTheme.emerald.opacity(0.32) : .clear, radius: 4, x: 0, y: 1)
+
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 15, height: 15)
+                        .shadow(color: Color.black.opacity(0.28), radius: 2, x: 0, y: 1)
+                        .offset(x: isOn ? 7.2 : -7.2)
+                }
+                .animation(GlassTheme.quintOutAnimation, value: isOn)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(title)
+        .accessibilityValue(isOn ? "已开启" : "已关闭")
+    }
+}
+
+/// 自适应多行芯片流式折行布局（确保 Plan B 转投接力等芯片在固定宽度卡片与高清分享图中完整换行展示、绝不右缘裁切）
+public struct CompactFlowWrapLayout: Layout {
+    public var horizontalSpacing: CGFloat
+    public var verticalSpacing: CGFloat
+
+    public init(horizontalSpacing: CGFloat = 5.5, verticalSpacing: CGFloat = 5.0) {
+        self.horizontalSpacing = horizontalSpacing
+        self.verticalSpacing = verticalSpacing
+    }
+
+    public func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var currentX: CGFloat = 0
+        var currentY: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+
+        for subview in subviews {
+            let subSize = subview.sizeThatFits(.unspecified)
+            if currentX > 0 && (currentX + subSize.width > maxWidth) {
+                usedWidth = max(usedWidth, currentX - horizontalSpacing)
+                currentX = 0
+                currentY += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            currentX += subSize.width + horizontalSpacing
+            rowHeight = max(rowHeight, subSize.height)
+        }
+        if currentX > 0 {
+            usedWidth = max(usedWidth, currentX - horizontalSpacing)
+        }
+        let finalWidth = maxWidth.isFinite ? maxWidth : usedWidth
+        return CGSize(width: finalWidth, height: currentY + rowHeight)
+    }
+
+    public func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        var currentX = bounds.minX
+        var currentY = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let subSize = subview.sizeThatFits(.unspecified)
+            if currentX > bounds.minX && (currentX + subSize.width > bounds.maxX + 0.5) {
+                currentX = bounds.minX
+                currentY += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(
+                at: CGPoint(x: currentX, y: currentY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(subSize)
+            )
+            currentX += subSize.width + horizontalSpacing
+            rowHeight = max(rowHeight, subSize.height)
         }
     }
 }

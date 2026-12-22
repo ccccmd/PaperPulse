@@ -263,7 +263,18 @@ public final class PanelInteractionState: ObservableObject {
         draftReviewScores = ""
         draftNotes = ""
 
-        if let editWorkID = store.editingWorkIDForNewEvent,
+        if let editMetaID = store.editingExistingWorkMetadataID,
+           let work = store.researchWorks.first(where: { $0.id == editMetaID }) {
+            draftWorkMode = 2
+            draftSelectedWorkID = work.id
+            draftPaperTitle = work.title
+            draftVenueAbbr = work.currentVenueAbbr
+            draftDomain = work.domain
+            draftRank = work.currentRank
+            draftHasNextDeadline = (work.nextDeadline != nil)
+            draftDeadlineDate = work.nextDeadline
+                ?? (Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date())
+        } else if let editWorkID = store.editingWorkIDForNewEvent,
            let work = store.researchWorks.first(where: { $0.id == editWorkID }) {
             draftWorkMode = 1
             draftSelectedWorkID = work.id
@@ -1261,14 +1272,62 @@ public final class FloatingGlassPanel: NSPanel {
             super.sendEvent(event)
 
         case .keyDown:
+            if let store = interactionState?.store {
+                let editingText = isTextEditableControl(self.firstResponder as? NSView)
+                let cleanMods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+
+                // ⌘Z triggers Instant Undo Snapshot restore when not editing a text field
+                if event.keyCode == 6 && cleanMods == [.command] && !editingText && store.canUndoDelete {
+                    HapticEngine.alignmentClick()
+                    withAnimation(GlassTheme.quintOutAnimation) {
+                        _ = store.undoLastDelete()
+                    }
+                    return
+                }
+
+                // ↑ (126) / ↓ (125) step through visible list or calendar agenda items and update the floating Detail Card
+                if (event.keyCode == 125 || event.keyCode == 126),
+                   store.isExpanded,
+                   !store.isShowingAddRevision,
+                   !store.isShowingSettings,
+                   !QuickCommandParser.isCommandInput(store.searchText) {
+                    let delta = (event.keyCode == 125) ? 1 : -1
+                    let subTab = interactionState?.journalSubTab ?? 0
+                    HapticEngine.subtleTick()
+                    withAnimation(GlassTheme.quintOutAnimation) {
+                        if let nextItem = store.moveKeyboardSelection(delta: delta, journalSubTab: subTab) {
+                            interactionState?.triggerDetailChoreography(for: nextItem.id)
+                        }
+                    }
+                    return
+                }
+
+                // Return/Enter (36 / 76) opens inspected CFP/Website when focus is not inside an editable text field
+                if (event.keyCode == 36 || event.keyCode == 76),
+                   !editingText,
+                   store.isExpanded,
+                   !store.isShowingAddRevision,
+                   !store.isShowingSettings,
+                   let active = store.inspectedItem,
+                   let url = URL(string: active.cfpLink ?? active.link) {
+                    NSWorkspace.shared.open(url)
+                    return
+                }
+            }
+
             // Esc (keyCode 53) closes overlays / drawers / search / detail card step-by-step before hiding panel
             if event.keyCode == 53, let store = interactionState?.store {
                 if store.isShowingAddRevision {
-                    store.isShowingAddRevision = false
-                    store.editingWorkIDForNewEvent = nil
+                    withAnimation(GlassTheme.quintOutAnimation) {
+                        store.isShowingAddRevision = false
+                        store.editingWorkIDForNewEvent = nil
+                        store.editingExistingWorkMetadataID = nil
+                    }
                     return
                 } else if store.isShowingSettings {
-                    store.isShowingSettings = false
+                    withAnimation(GlassTheme.quintOutAnimation) {
+                        store.isShowingSettings = false
+                    }
                     return
                 } else if store.isShowingDomainPopover {
                     interactionState?.dismissDomainPopoverAnimated()

@@ -27,6 +27,7 @@ namespace PaperPulse.Core.Services
         private string _searchText = string.Empty;
         private bool _isShowingAddRevision;
         private string? _editingWorkIdForNewEvent;
+        private string? _editingExistingWorkMetadataId;
         private bool _isShowingSettings;
         private bool _isShowingDomainPopover;
         private bool _isShowingCalendarView;
@@ -34,13 +35,24 @@ namespace PaperPulse.Core.Services
         private int _calendarYear = CalendarDayKey.FromDate(DateTimeOffset.Now).Year;
         private int _calendarMonth = CalendarDayKey.FromDate(DateTimeOffset.Now).Month;
         private CalendarDayKey _selectedCalendarDay = CalendarDayKey.FromDate(DateTimeOffset.Now);
+        private int _calendarSlideDirection = 1;
         private bool _isScreenMirrored;
         private DateTimeOffset _now = DateTimeOffset.Now;
         private bool _isSyncing;
+        private DateTimeOffset? _lastSyncDate;
         private string? _toastMessage;
+        private bool _canUndoDelete;
+        private int _undoGeneration;
+        private List<ResearchWorkProject>? _deletedWorksUndoSnapshot;
+        private string? _deletedPinnedWorkId;
         private int _celebrationBurstToken;
         private int _sprintIgnitionToken;
         private bool _sprintIgnitionIsAllClear;
+
+        private sealed class SyncStatusRecord
+        {
+            public DateTimeOffset? LastSyncDate { get; set; }
+        }
 
         public HashSet<SidebarSection> ExpandedSections { get; } = new HashSet<SidebarSection>
         {
@@ -96,6 +108,7 @@ namespace PaperPulse.Core.Services
             ResearchWorks = _service.LoadUserFile<List<ResearchWorkProject>>("research_works.json") ?? new List<ResearchWorkProject>();
             DiffNotices = _service.LoadUserFile<List<FeedDiffNotice>>("feed_diffs.json") ?? new List<FeedDiffNotice>();
             ActiveSprint = _service.LoadUserFile<ActiveSprintConfig>("active_sprint.json");
+            _lastSyncDate = _service.LoadUserFile<SyncStatusRecord>("sync_status.json")?.LastSyncDate;
 
             RefreshSprintPdfStatus();
             RecomputeAll();
@@ -169,6 +182,12 @@ namespace PaperPulse.Core.Services
             set { if (_editingWorkIdForNewEvent != value) { _editingWorkIdForNewEvent = value; NotifyChanged(); } }
         }
 
+        public string? EditingExistingWorkMetadataId
+        {
+            get => _editingExistingWorkMetadataId;
+            set { if (_editingExistingWorkMetadataId != value) { _editingExistingWorkMetadataId = value; NotifyChanged(); } }
+        }
+
         public bool IsShowingSettings
         {
             get => _isShowingSettings;
@@ -213,7 +232,10 @@ namespace PaperPulse.Core.Services
 
         public DateTimeOffset Now => _now;
         public bool IsSyncing => _isSyncing;
+        public DateTimeOffset? LastSyncDate => _lastSyncDate;
         public string? ToastMessage => _toastMessage;
+        public bool CanUndoDelete => _canUndoDelete;
+        public int CalendarSlideDirection => _calendarSlideDirection;
         public int CelebrationBurstToken => _celebrationBurstToken;
         public int SprintIgnitionToken => _sprintIgnitionToken;
         public bool SprintIgnitionIsAllClear => _sprintIgnitionIsAllClear;
@@ -573,16 +595,50 @@ namespace PaperPulse.Core.Services
 
         public void JumpToRelayTarget(RelayRecommendation relay)
         {
-            var pool = _unfilteredConferences
-                .Concat(_unfilteredSpecialIssues)
-                .Concat(_unfilteredJournals)
-                .Concat(_unfilteredNotifications);
-            var match = pool.FirstOrDefault(x => x.Id == relay.TargetItemId);
+            FocusDisplayItemById(relay.TargetItemId);
+        }
+
+        public TrackedDisplayItem? FocusDisplayItemById(string? id)
+        {
+            var match = ResolveDisplayItemById(id);
             if (match != null)
             {
                 PinnedItem = match;
                 HoveredItem = match;
             }
+            return match;
+        }
+
+        public List<DeadlineCollisionAlert> DeadlineCollisions(TrackedDisplayItem item) =>
+            WorkspaceBackupAndCollisionEngine.DetectCollisions(item, AllWatchedAndPersonalTargets, _now);
+
+        public string SyncStatusLabel
+        {
+            get
+            {
+                if (_isSyncing) return "同步中...";
+                if (_lastSyncDate == null) return "离线库就绪";
+                var localLast = _lastSyncDate.Value.ToLocalTime();
+                if ((_now - localLast).TotalSeconds < 90) return "刚刚同步";
+                return localLast.Date == _now.ToLocalTime().Date
+                    ? $"{localLast:HH:mm} 已同步"
+                    : $"{localLast:MM-dd} 已同步";
+            }
+        }
+
+        public bool HasCustomFilterOrSearch =>
+            !string.IsNullOrWhiteSpace(_searchText) ||
+            Preferences.EnabledDomains.Count < DomainAndRankExtensions.AllDomains.Length ||
+            Preferences.EnabledRanks.Count < DomainAndRankExtensions.StandardTiers.Length;
+
+        public void ResetAllFiltersAndSearch()
+        {
+            _searchText = string.Empty;
+            Preferences.EnabledDomains = new HashSet<CCFDomain>(DomainAndRankExtensions.AllDomains);
+            Preferences.EnabledRanks = new HashSet<CCFRank>(DomainAndRankExtensions.StandardTiers);
+            SavePreferences(recomputeFilters: true);
+            NotifyChanged(nameof(SearchText));
+            ShowToast("已重置全部搜索与学科/等级筛选");
         }
 
         public DateTimeOffset? SuggestedDeadline(string? abbr)
@@ -763,6 +819,8 @@ namespace PaperPulse.Core.Services
                 return;
             }
 
+            var prevSnapshot = ResearchWorks.Select(w => w.Clone()).ToList();
+            var prevPinWorkId = PinnedItem?.WorkProject?.Id;
             work.Events.RemoveAll(e => e.Id == eventId);
             if (work.LatestEvent is { } latest)
             {
@@ -777,6 +835,7 @@ namespace PaperPulse.Core.Services
             PersistWorksAndRecompute();
             var refreshed = _unfilteredActiveWorks.Concat(_unfilteredArchivedWorks).FirstOrDefault(x => x.WorkProject?.Id == workId);
             if (refreshed != null) PinnedItem = refreshed;
+            ArmUndoSnapshot(prevSnapshot, prevPinWorkId, "已移除一条投稿节点");
         }
 
         public void ToggleWorkArchived(string workId)
@@ -803,6 +862,11 @@ namespace PaperPulse.Core.Services
 
         public void DeleteResearchWork(string workId)
         {
+            var target = ResearchWorks.FirstOrDefault(w => w.Id == workId);
+            if (target == null) return;
+            var prevSnapshot = ResearchWorks.Select(w => w.Clone()).ToList();
+            var prevPinWorkId = PinnedItem?.WorkProject?.Id;
+
             ResearchWorks.RemoveAll(w => w.Id == workId);
             if (ActiveSprint?.TargetWatchKey == $"work:{workId}")
             {
@@ -813,7 +877,89 @@ namespace PaperPulse.Core.Services
                 PinnedItem = null;
             }
             PersistWorksAndRecompute();
-            ShowToast("已删除该科研工作档案");
+            ArmUndoSnapshot(prevSnapshot, prevPinWorkId, $"已删除《{target.Title}》");
+        }
+
+        public bool UndoLastDelete()
+        {
+            if (!_canUndoDelete || _deletedWorksUndoSnapshot == null) return false;
+            var snapshot = _deletedWorksUndoSnapshot;
+            var restorePinId = _deletedPinnedWorkId;
+            _undoGeneration++;
+            _canUndoDelete = false;
+            _deletedWorksUndoSnapshot = null;
+            _deletedPinnedWorkId = null;
+
+            ResearchWorks.Clear();
+            ResearchWorks.AddRange(snapshot.Select(w => w.Clone()));
+            PersistWorksAndRecompute();
+
+            if (!string.IsNullOrEmpty(restorePinId))
+            {
+                var restored = _unfilteredActiveWorks.Concat(_unfilteredArchivedWorks)
+                    .FirstOrDefault(x => x.WorkProject?.Id == restorePinId);
+                if (restored != null) PinnedItem = restored;
+            }
+            ShowToast("↩ 已恢复刚删除的科研记录");
+            return true;
+        }
+
+        public void OpenEditWorkMetadata(string workId)
+        {
+            var work = ResearchWorks.FirstOrDefault(w => w.Id == workId);
+            if (work == null) return;
+            EditingExistingWorkMetadataId = work.Id;
+            EditingWorkIdForNewEvent = null;
+            PrefilledRevisionVenue = work.CurrentVenueAbbr;
+            PrefilledRevisionDomain = work.Domain;
+            PrefilledRevisionRank = work.CurrentRank;
+            PrefilledTargetDeadline = work.NextDeadline;
+            PrefilledEventDate = null;
+            IsExpanded = true;
+            IsShowingDomainPopover = false;
+            IsShowingSettings = false;
+            IsShowingAddRevision = true;
+        }
+
+        public void UpdateResearchWorkMetadata(
+            string workId,
+            string title,
+            string venueAbbr,
+            CCFDomain domain,
+            CCFRank rank,
+            DateTimeOffset? nextDeadline)
+        {
+            var work = ResearchWorks.FirstOrDefault(w => w.Id == workId);
+            if (work == null) return;
+            var cleanTitle = (title ?? string.Empty).Trim();
+            var cleanVenue = (venueAbbr ?? string.Empty).Trim();
+            if (!string.IsNullOrEmpty(cleanTitle)) work.Title = cleanTitle;
+            if (!string.IsNullOrEmpty(cleanVenue)) work.CurrentVenueAbbr = cleanVenue;
+            work.Domain = domain;
+            work.CurrentRank = rank;
+            work.NextDeadline = nextDeadline;
+            if (work.Events.Count == 1 && work.Events[0].Kind == SubmissionEventKind.Drafting && !string.IsNullOrEmpty(cleanVenue))
+            {
+                work.Events[0].VenueAbbr = cleanVenue;
+                work.Events[0].Rank = rank;
+            }
+            PersistWorksAndRecompute();
+            var refreshed = _unfilteredActiveWorks.Concat(_unfilteredArchivedWorks)
+                .FirstOrDefault(x => x.WorkProject?.Id == workId);
+            if (refreshed != null) PinnedItem = refreshed;
+            ShowToast($"已更新《{work.Title}》工作信息");
+        }
+
+        public string ExportPortableBackupJson() =>
+            WorkspaceBackupAndCollisionEngine.ExportBackupJson(Preferences, ResearchWorks, _now);
+
+        public (int ImportedWorks, int ImportedWatches) ImportPortableBackupJson(string json)
+        {
+            var res = WorkspaceBackupAndCollisionEngine.ImportBackupJson(json, Preferences, ResearchWorks);
+            _service.SaveJson(Preferences, "user_preferences.json");
+            PersistWorksAndRecompute();
+            ShowToast($"✅ 已恢复 {res.ImportedWorkCount} 项科研工作与 {res.ImportedWatchCount} 项新关注");
+            return res;
         }
 
         public void OpenQuickAddRevision(
@@ -821,6 +967,7 @@ namespace PaperPulse.Core.Services
             string? appendToWorkId = null,
             DateTimeOffset? overrideEventDate = null)
         {
+            EditingExistingWorkMetadataId = null;
             EditingWorkIdForNewEvent = appendToWorkId;
             PrefilledEventDate = overrideEventDate;
             if (!string.IsNullOrEmpty(appendToWorkId) &&
@@ -965,6 +1112,7 @@ namespace PaperPulse.Core.Services
 
         public void StepCalendarMonth(int delta)
         {
+            _calendarSlideDirection = delta >= 0 ? 1 : -1;
             var nextYm = AcademicCalendarEngine.StepMonth(_calendarYear, _calendarMonth, delta);
             _calendarYear = nextYm.Year;
             _calendarMonth = nextYm.Month;
@@ -989,12 +1137,80 @@ namespace PaperPulse.Core.Services
         public void JumpCalendarToToday()
         {
             var today = CalendarDayKey.FromDate(_now);
+            if (today.Year != _calendarYear || today.Month != _calendarMonth)
+            {
+                _calendarSlideDirection = (today.Year * 12 + today.Month) >= (_calendarYear * 12 + _calendarMonth) ? 1 : -1;
+            }
             _calendarYear = today.Year;
             _calendarMonth = today.Month;
             _selectedCalendarDay = today;
             NotifyChanged(nameof(CalendarYear));
             NotifyChanged(nameof(CalendarMonth));
             NotifyChanged(nameof(SelectedCalendarDay));
+        }
+
+        public TrackedDisplayItem? MoveKeyboardSelection(int delta)
+        {
+            if (delta == 0) return InspectedItem;
+            if (_isShowingCalendarView)
+            {
+                var navigable = CurrentCalendarSnapshot().MonthEntries
+                    .Select(e => (Entry: e, Item: ResolveDisplayItemById(e.LinkedDisplayItemId)))
+                    .Where(x => x.Item != null)
+                    .Select(x => (x.Entry, Item: x.Item!))
+                    .ToList();
+                if (navigable.Count == 0) return null;
+                var curId = InspectedItem?.Id;
+                var curIdx = navigable.FindIndex(x => x.Item.Id == curId && x.Entry.DayKey == _selectedCalendarDay);
+                if (curIdx < 0) curIdx = navigable.FindIndex(x => x.Item.Id == curId);
+                var nextIdx = curIdx >= 0
+                    ? (curIdx + delta + navigable.Count) % navigable.Count
+                    : (delta > 0 ? 0 : navigable.Count - 1);
+                var target = navigable[nextIdx];
+                _selectedCalendarDay = target.Entry.DayKey;
+                PinnedItem = target.Item;
+                HoveredItem = target.Item;
+                NotifyChanged(nameof(SelectedCalendarDay));
+                return target.Item;
+            }
+
+            var visiblePool = new List<TrackedDisplayItem>();
+            var seenIds = new HashSet<string>();
+            var isSearching = !string.IsNullOrWhiteSpace(_searchText);
+
+            foreach (var sec in DomainAndRankExtensions.AllSections)
+            {
+                if (!ExpandedSections.Contains(sec)) continue;
+                var rawItems = sec switch
+                {
+                    SidebarSection.Overview => OverviewItems,
+                    SidebarSection.Notifications => NotificationItems,
+                    SidebarSection.Conferences => ConferenceItems,
+                    SidebarSection.Journals => _journalSubTab == 0 ? SpecialIssueItems : CoreJournalItems,
+                    SidebarSection.Revisions => _showArchivedWorks
+                        ? PersonalRevisionItems.Concat(ArchivedWorkItems).ToList()
+                        : PersonalRevisionItems,
+                    _ => new List<TrackedDisplayItem>()
+                };
+                var capped = (ShowAllItemsInSections.Contains(sec) || isSearching)
+                    ? rawItems
+                    : rawItems.Take(6);
+                foreach (var item in capped)
+                {
+                    if (seenIds.Add(item.Id)) visiblePool.Add(item);
+                }
+            }
+
+            if (visiblePool.Count == 0) return null;
+            var currentId = InspectedItem?.Id;
+            var currentIndex = visiblePool.FindIndex(x => x.Id == currentId);
+            var nextIndex = currentIndex >= 0
+                ? (currentIndex + delta + visiblePool.Count) % visiblePool.Count
+                : (delta > 0 ? 0 : visiblePool.Count - 1);
+            var chosen = visiblePool[nextIndex];
+            PinnedItem = chosen;
+            HoveredItem = chosen;
+            return chosen;
         }
 
         public void JumpCalendarToNearestEntry()
@@ -1079,6 +1295,8 @@ namespace PaperPulse.Core.Services
                     Preferences.EnabledDomains);
 
                 _snapshot = updated;
+                _lastSyncDate = DateTimeOffset.Now;
+                _service.SaveJson(new SyncStatusRecord { LastSyncDate = _lastSyncDate }, "sync_status.json");
                 if (newDiffs.Count > 0 && !isFirstHydration)
                 {
                     DiffNotices.InsertRange(0, newDiffs);
@@ -1164,16 +1382,48 @@ namespace PaperPulse.Core.Services
 
         public void DismissToast()
         {
+            _undoGeneration++;
+            _canUndoDelete = false;
+            _deletedWorksUndoSnapshot = null;
+            _deletedPinnedWorkId = null;
             _toastMessage = null;
+            NotifyChanged(nameof(CanUndoDelete));
             NotifyChanged(nameof(ToastMessage));
+        }
+
+        private async void ArmUndoSnapshot(List<ResearchWorkProject> prevWorks, string? prevPinWorkId, string message)
+        {
+            var gen = ++_undoGeneration;
+            _deletedWorksUndoSnapshot = prevWorks;
+            _deletedPinnedWorkId = prevPinWorkId;
+            _canUndoDelete = true;
+            _toastMessage = message;
+            NotifyChanged(nameof(CanUndoDelete));
+            NotifyChanged(nameof(ToastMessage));
+
+            await Task.Delay(6500);
+            if (_undoGeneration == gen)
+            {
+                _canUndoDelete = false;
+                _deletedWorksUndoSnapshot = null;
+                _deletedPinnedWorkId = null;
+                if (_toastMessage == message) _toastMessage = null;
+                NotifyChanged(nameof(CanUndoDelete));
+                NotifyChanged(nameof(ToastMessage));
+            }
         }
 
         public async void ShowToast(string text)
         {
+            _undoGeneration++;
+            _canUndoDelete = false;
+            _deletedWorksUndoSnapshot = null;
+            _deletedPinnedWorkId = null;
             _toastMessage = text;
+            NotifyChanged(nameof(CanUndoDelete));
             NotifyChanged(nameof(ToastMessage));
             await Task.Delay(2800);
-            if (_toastMessage == text)
+            if (_toastMessage == text && !_canUndoDelete)
             {
                 _toastMessage = null;
                 NotifyChanged(nameof(ToastMessage));

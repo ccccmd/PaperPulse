@@ -58,6 +58,44 @@ namespace PaperPulse.Core.Services
         }
 
         /// <summary>
+        /// Exact point on horizontal-tangent Cubic Bezier segment between (p0X, p0Y) and (p1X, p1Y), keeping the laser spark 100% locked onto the curve.
+        /// </summary>
+        public static (double X, double Y) HorizontalTangentBezierPoint(
+            double p0X,
+            double p0Y,
+            double p1X,
+            double p1Y,
+            double t)
+        {
+            var u = Clamp01(t);
+            var inv = 1.0 - u;
+            var midX = (p0X + p1X) * 0.5;
+            var inv2 = inv * inv;
+            var inv3 = inv2 * inv;
+            var u2 = u * u;
+            var u3 = u2 * u;
+
+            var x = inv3 * p0X + 3.0 * inv2 * u * midX + 3.0 * inv * u2 * midX + u3 * p1X;
+            var y = inv3 * p0Y + 3.0 * inv2 * u * p0Y + 3.0 * inv * u2 * p1Y + u3 * p1Y;
+            return (x, y);
+        }
+
+        public static (double X, double Y) SparklineBezierPoint(
+            IReadOnlyList<(double X, double Y)> points,
+            double progress)
+        {
+            if (points.Count == 0) return (0, 0);
+            if (points.Count == 1) return points[0];
+            var p = Clamp01(progress);
+            var scaled = (points.Count - 1) * p;
+            var seg = Math.Clamp((int)Math.Floor(scaled), 0, points.Count - 2);
+            var localT = scaled - seg;
+            var a = points[seg];
+            var b = points[seg + 1];
+            return HorizontalTangentBezierPoint(a.X, a.Y, b.X, b.Y, localT);
+        }
+
+        /// <summary>
         /// Normalized clinical-cybernetic ECG P-Q-R-S-T waveform in [-1.0, 1.0] (negative = upward spike)
         /// </summary>
         public static double EcgNormalizedY(double xNorm)

@@ -46,6 +46,11 @@ public struct FloatingDetailCardView: View {
                     hardAbstractLockCallout
                 }
 
+                let collisions = isStaticShareRender ? [] : store.deadlineCollisions(for: item)
+                if !collisions.isEmpty {
+                    deadlineCollisionCallout(collisions)
+                }
+
                 if !item.stages.isEmpty {
                     lifecycleProgressTrack
                 }
@@ -376,6 +381,54 @@ public struct FloatingDetailCardView: View {
         )
     }
 
+    private func deadlineCollisionCallout(_ alerts: [DeadlineCollisionAlert]) -> some View {
+        VStack(alignment: .leading, spacing: 4.5) {
+            HStack(spacing: 4.5) {
+                Image(systemName: "bolt.trianglebadge.exclamationmark.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(GlassTheme.lockAmber)
+                Text("截稿撞期雷达 (±5 天内多重死线预警)")
+                    .font(.system(size: 9.8, weight: .bold))
+                    .foregroundStyle(GlassTheme.lockAmber)
+                Spacer(minLength: 0)
+            }
+
+            ForEach(alerts) { alert in
+                Button {
+                    HapticEngine.subtleTick()
+                    withAnimation(GlassTheme.quintOutAnimation) {
+                        if let target = store.focusDisplayItem(byID: alert.otherItemID) {
+                            interactionState.triggerDetailChoreography(for: target.id)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        CCFRankBadge(rank: alert.otherRank)
+                        Text(alert.summaryText)
+                            .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
+                            .foregroundStyle(GlassTheme.textPrimary)
+                        Spacer(minLength: 2)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(GlassTheme.textMuted)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(7.5)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(GlassTheme.lockAmber.opacity(0.11))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(GlassTheme.lockAmber.opacity(0.38), lineWidth: 0.8)
+                )
+        )
+    }
+
     // MARK: - 4-Stage Conference Lifecycle Track (Clickable Stages Jump Directly to Pulse Calendar Day)
 
     private var lifecycleProgressTrack: some View {
@@ -600,21 +653,16 @@ public struct FloatingDetailCardView: View {
             .allowsHitTesting(false)
 
             if chartTrim > 0.04 && chartTrim < 0.985 {
-                let floatIdx = CGFloat(coords.count - 1) * chartTrim
-                let segIdx = min(coords.count - 2, max(0, Int(floor(floatIdx))))
-                let localT = floatIdx - CGFloat(segIdx)
-                let p0 = coords[segIdx]
-                let p1 = coords[segIdx + 1]
-                let tipPt = CGPoint(
-                    x: p0.x + (p1.x - p0.x) * localT,
-                    y: p0.y + (p1.y - p0.y) * localT
-                )
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: 6.5, height: 6.5)
-                    .shadow(color: GlassTheme.emerald, radius: 6)
-                    .position(tipPt)
-                    .allowsHitTesting(false)
+                let tupleCoords = coords.map { (x: Double($0.x), y: Double($0.y)) }
+                if let bez = MotionEffectsMath.sparklineBezierPoint(points: tupleCoords, progress: Double(chartTrim)) {
+                    let tipPt = CGPoint(x: bez.x, y: bez.y)
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 6.5, height: 6.5)
+                        .shadow(color: GlassTheme.emerald, radius: 6)
+                        .position(tipPt)
+                        .allowsHitTesting(false)
+                }
             } else if chartTrim >= 0.985, let selIdx = points.firstIndex(where: { $0.year == activeYear }) {
                 Circle()
                     .fill(Color.white)
@@ -641,41 +689,39 @@ public struct FloatingDetailCardView: View {
                     .lineLimit(1)
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(relays) { relay in
-                        Button {
-                            if !isStaticShareRender {
-                                HapticEngine.subtleTick()
-                                store.jumpToRelayTarget(relay)
-                                interactionState.triggerDetailChoreography(for: relay.targetItemID)
-                            }
-                        } label: {
-                            HStack(spacing: 4.5) {
-                                CCFRankBadge(rank: relay.rank)
-                                Text(relay.abbr)
-                                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                    .lineLimit(1)
-                                    .foregroundStyle(GlassTheme.textPrimary)
-                                Text(relay.gapTagText)
-                                    .font(.system(size: 9.5, weight: .medium, design: .rounded).monospacedDigit())
-                                    .lineLimit(1)
-                                    .foregroundStyle(GlassTheme.emerald)
-                            }
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 7.5)
-                            .padding(.vertical, 4)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Color.white.opacity(0.06))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
-                                    )
-                            )
+            CompactFlowWrapLayout(horizontalSpacing: 5.5, verticalSpacing: 5) {
+                ForEach(relays) { relay in
+                    Button {
+                        if !isStaticShareRender {
+                            HapticEngine.subtleTick()
+                            store.jumpToRelayTarget(relay)
+                            interactionState.triggerDetailChoreography(for: relay.targetItemID)
                         }
-                        .buttonStyle(.plain)
+                    } label: {
+                        HStack(spacing: 4.5) {
+                            CCFRankBadge(rank: relay.rank)
+                            Text(relay.abbr)
+                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                .lineLimit(1)
+                                .foregroundStyle(GlassTheme.textPrimary)
+                            Text(relay.gapTagText)
+                                .font(.system(size: 9.5, weight: .medium, design: .rounded).monospacedDigit())
+                                .lineLimit(1)
+                                .foregroundStyle(GlassTheme.emerald)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.white.opacity(0.06))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                                )
+                        )
                     }
+                    .buttonStyle(GlassPressButtonStyle())
                 }
             }
         }
@@ -765,17 +811,19 @@ public struct FloatingDetailCardView: View {
 
     private func workJourneyTimelineBlock(_ work: ResearchWorkProject) -> some View {
         let maskPersonal = store.isPrivacyMaskActive
-        let events = work.chronologicalEvents
+        let chronological = work.chronologicalEvents
+        let displayEvents = Array(chronological.reversed())
+        let needsScroll = displayEvents.count >= 4 && !isStaticShareRender
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 5) {
                 Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(GlassTheme.emerald)
-                Text("投稿全历程档案 (\(work.venueTrailSummary))")
+                Text("投稿轨迹 · \(work.venueTrailSummary)")
                     .font(.system(size: 10.5, weight: .semibold))
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .truncationMode(.tail)
                     .foregroundStyle(GlassTheme.textSecondary)
                 Spacer(minLength: 4)
                 if !isStaticShareRender {
@@ -798,10 +846,10 @@ public struct FloatingDetailCardView: View {
                         .padding(.vertical, 2)
                         .background(Capsule().fill(GlassTheme.rankCCyan.opacity(0.15)))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GlassPressButtonStyle())
                     .help("在学术脉搏日历中查看本工作的全部投稿轨迹节点")
                 }
-                Text("\(events.count) 步")
+                Text("\(displayEvents.count) 步")
                     .font(.system(size: 9.5, weight: .bold, design: .rounded).monospacedDigit())
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -811,21 +859,16 @@ public struct FloatingDetailCardView: View {
                     .background(Capsule().fill(GlassTheme.emerald.opacity(0.14)))
             }
 
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(events.enumerated()), id: \.element.id) { idx, ev in
-                        journeyEventNodeRow(
-                            event: ev,
-                            workID: work.id,
-                            isFirst: idx == 0,
-                            isLast: idx == events.count - 1,
-                            canDelete: events.count > 1 && !isStaticShareRender,
-                            maskPersonal: maskPersonal
-                        )
+            Group {
+                if needsScroll {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        journeyNodesStack(displayEvents: displayEvents, workID: work.id, maskPersonal: maskPersonal)
                     }
+                    .frame(maxHeight: 214)
+                } else {
+                    journeyNodesStack(displayEvents: displayEvents, workID: work.id, maskPersonal: maskPersonal)
                 }
             }
-            .frame(maxHeight: isStaticShareRender ? 300 : 238)
             .padding(9)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -837,24 +880,48 @@ public struct FloatingDetailCardView: View {
             )
 
             if !isStaticShareRender {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Button {
                         HapticEngine.subtleTick()
-                        store.openQuickAddRevision(appendToWorkID: work.id)
+                        withAnimation(GlassTheme.quintOutAnimation) {
+                            store.openQuickAddRevision(appendToWorkID: work.id)
+                        }
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 3.5) {
                             Image(systemName: "plus.circle.fill")
-                            Text("记录新进展 / 转投")
+                            Text("记新进展 / 转投")
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
-                        .font(.system(size: 10.8, weight: .bold))
+                        .font(.system(size: 10.6, weight: .bold))
                         .foregroundStyle(Color(red: 0.04, green: 0.14, blue: 0.06))
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 9.5)
                         .padding(.vertical, 5.5)
                         .background(Capsule().fill(GlassTheme.emerald))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GlassPressButtonStyle())
+
+                    Button {
+                        HapticEngine.subtleTick()
+                        withAnimation(GlassTheme.quintOutAnimation) {
+                            store.openEditWorkMetadata(workID: work.id)
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "pencil")
+                                .font(.system(size: 9.2, weight: .bold))
+                            Text("编辑")
+                        }
+                        .font(.system(size: 10.3, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(GlassTheme.textPrimary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5.5)
+                        .background(Capsule().fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(GlassPressButtonStyle())
+                    .help("修改科研工作标题、目标刊物或待办截止日期")
 
                     Button {
                         HapticEngine.alignmentClick()
@@ -862,20 +929,21 @@ public struct FloatingDetailCardView: View {
                         store.toggleWorkArchived(work.id)
                         store.showToast(wasArchived ? "已恢复《\(work.title)》至在研列表" : "已归档《\(work.title)》")
                     } label: {
-                        Text(work.isArchived ? "恢复在研" : "归档完结")
-                            .font(.system(size: 10.5, weight: .medium))
+                        Text(work.isArchived ? "恢复" : "归档")
+                            .font(.system(size: 10.3, weight: .medium))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(work.isArchived ? GlassTheme.emerald : GlassTheme.textSecondary)
-                            .padding(.horizontal, 8.5)
+                            .padding(.horizontal, 8)
                             .padding(.vertical, 5.5)
                             .background(Capsule().fill(work.isArchived ? GlassTheme.emerald.opacity(0.14) : Color.white.opacity(0.07)))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GlassPressButtonStyle())
 
-                    Spacer()
+                    Spacer(minLength: 2)
 
                     Button {
+                        HapticEngine.alignmentClick()
                         store.deleteResearchWork(work.id)
                     } label: {
                         Image(systemName: "trash")
@@ -884,9 +952,29 @@ public struct FloatingDetailCardView: View {
                             .frame(width: 26, height: 26)
                             .background(Circle().fill(GlassTheme.urgentCoral.opacity(0.13)))
                     }
-                    .buttonStyle(.plain)
-                    .help("删除该工作档案")
+                    .buttonStyle(GlassPressButtonStyle())
+                    .help("删除该工作档案（支持 6 秒内一键撤销或按 ⌘Z 恢复）")
                 }
+            }
+        }
+    }
+
+    private func journeyNodesStack(
+        displayEvents: [SubmissionJourneyEvent],
+        workID: String,
+        maskPersonal: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(displayEvents.enumerated()), id: \.element.id) { idx, ev in
+                journeyEventNodeRow(
+                    event: ev,
+                    workID: workID,
+                    isTopRow: idx == 0,
+                    isBottomRow: idx == displayEvents.count - 1,
+                    isLatestMilestone: idx == 0 && displayEvents.count > 1,
+                    canDelete: displayEvents.count > 1 && !isStaticShareRender,
+                    maskPersonal: maskPersonal
+                )
             }
         }
     }
@@ -894,8 +982,9 @@ public struct FloatingDetailCardView: View {
     private func journeyEventNodeRow(
         event: SubmissionJourneyEvent,
         workID: String,
-        isFirst: Bool,
-        isLast: Bool,
+        isTopRow: Bool,
+        isBottomRow: Bool,
+        isLatestMilestone: Bool,
         canDelete: Bool,
         maskPersonal: Bool
     ) -> some View {
@@ -905,7 +994,7 @@ public struct FloatingDetailCardView: View {
             // Left Vertical Optical Connector & Node Dot
             VStack(spacing: 0) {
                 Rectangle()
-                    .fill(isFirst ? Color.clear : Color.white.opacity(0.16))
+                    .fill(isTopRow ? Color.clear : Color.white.opacity(0.16))
                     .frame(width: 1.2, height: 5)
 
                 ZStack {
@@ -916,14 +1005,14 @@ public struct FloatingDetailCardView: View {
                             .shadow(color: GlassTheme.rankAGold.opacity(0.5), radius: 4)
                     }
                     Circle()
-                        .fill(nodeColor.opacity(isLast ? 0.26 : 0.14))
+                        .fill(nodeColor.opacity(isTopRow ? 0.28 : 0.14))
                         .frame(width: 16, height: 16)
                     Image(systemName: event.kind.symbolName)
                         .font(.system(size: 8.5, weight: .bold))
                         .foregroundStyle(nodeColor)
                 }
 
-                if !isLast {
+                if !isBottomRow {
                     Rectangle()
                         .fill(Color.white.opacity(0.16))
                         .frame(width: 1.2)
@@ -934,7 +1023,7 @@ public struct FloatingDetailCardView: View {
 
             // Right Event Details
             VStack(alignment: .leading, spacing: 2.5) {
-                HStack(spacing: 4.5) {
+                HStack(spacing: 4) {
                     CCFRankBadge(rank: event.rank)
                     Text(event.venueAbbr)
                         .font(.system(size: 11, weight: .bold, design: .rounded))
@@ -943,10 +1032,21 @@ public struct FloatingDetailCardView: View {
                         .foregroundStyle(GlassTheme.textPrimary)
 
                     Text(event.kind.label)
-                        .font(.system(size: 10.2, weight: .semibold))
+                        .font(.system(size: 10.1, weight: .semibold))
                         .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .truncationMode(.tail)
                         .foregroundStyle(nodeColor)
+
+                    if isLatestMilestone {
+                        Text("当前")
+                            .font(.system(size: 8.3, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(GlassTheme.emerald)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 0.8)
+                            .background(Capsule().fill(GlassTheme.emerald.opacity(0.16)))
+                    }
 
                     Spacer(minLength: 2)
 
@@ -969,6 +1069,7 @@ public struct FloatingDetailCardView: View {
 
                     if canDelete {
                         Button {
+                            HapticEngine.subtleTick()
                             store.deleteJourneyEvent(workID: workID, eventID: event.id)
                         } label: {
                             Image(systemName: "xmark")
@@ -976,7 +1077,7 @@ public struct FloatingDetailCardView: View {
                                 .foregroundStyle(GlassTheme.textMuted)
                         }
                         .buttonStyle(.plain)
-                        .help("移除此条记录")
+                        .help("移除此条记录（可按 ⌘Z 撤销）")
                     }
                 }
 
@@ -1015,7 +1116,7 @@ public struct FloatingDetailCardView: View {
                     }
                 }
             }
-            .padding(.bottom, isLast ? 2 : 8)
+            .padding(.bottom, isBottomRow ? 2 : 8)
         }
     }
 
@@ -1206,7 +1307,7 @@ public struct FloatingDetailCardView: View {
                     )
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GlassPressButtonStyle())
     }
 
     private func exportSingleICS() {

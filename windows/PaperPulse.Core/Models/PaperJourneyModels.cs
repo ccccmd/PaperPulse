@@ -120,6 +120,18 @@ namespace PaperPulse.Core.Models
         public string? ManuscriptId { get; set; }
         public string? ReviewScores { get; set; }
         public string Note { get; set; } = string.Empty;
+
+        public SubmissionJourneyEvent Clone() => new SubmissionJourneyEvent
+        {
+            Id = Id,
+            Kind = Kind,
+            Timestamp = Timestamp,
+            VenueAbbr = VenueAbbr,
+            Rank = Rank,
+            ManuscriptId = ManuscriptId,
+            ReviewScores = ReviewScores,
+            Note = Note
+        };
     }
 
     public sealed class ResearchWorkProject
@@ -187,5 +199,18 @@ namespace PaperPulse.Core.Models
             var days = (int)((now - start).TotalDays) + 1;
             return Math.Max(1, days);
         }
+
+        public ResearchWorkProject Clone() => new ResearchWorkProject
+        {
+            Id = Id,
+            Title = Title,
+            CurrentVenueAbbr = CurrentVenueAbbr,
+            Domain = Domain,
+            CurrentRank = CurrentRank,
+            NextDeadline = NextDeadline,
+            CreatedAt = CreatedAt,
+            IsArchived = IsArchived,
+            Events = Events.Select(e => e.Clone()).ToList()
+        };
     }
 }

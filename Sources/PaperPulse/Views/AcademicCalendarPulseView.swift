@@ -4,6 +4,7 @@ import PaperPulseCore
 public struct AcademicCalendarPulseView: View {
     @ObservedObject public var store: CCFDataStore
     @ObservedObject public var interactionState: PanelInteractionState
+    @Namespace private var calendarNamespace
 
     public init(store: CCFDataStore, interactionState: PanelInteractionState) {
         self.store = store
@@ -27,6 +28,13 @@ public struct AcademicCalendarPulseView: View {
             weekdayHeaderRow
 
             monthGrid(snap: snap)
+                .id("cal-grid-\(snap.year)-\(snap.month)")
+                .transition(
+                    .asymmetric(
+                        insertion: .opacity.combined(with: .offset(x: store.calendarSlideDirection >= 0 ? 12 : -12)),
+                        removal: .opacity.combined(with: .offset(x: store.calendarSlideDirection >= 0 ? -12 : 12))
+                    )
+                )
 
             legendAndQuickLogBar(snap: snap)
 
@@ -131,7 +139,7 @@ public struct AcademicCalendarPulseView: View {
         HStack(spacing: 6) {
             Button {
                 HapticEngine.subtleTick()
-                withAnimation(.easeOut(duration: 0.18)) {
+                withAnimation(GlassTheme.quintOutAnimation) {
                     store.stepCalendarMonth(-1)
                 }
             } label: {
@@ -187,7 +195,7 @@ public struct AcademicCalendarPulseView: View {
 
             Button {
                 HapticEngine.subtleTick()
-                withAnimation(.easeOut(duration: 0.18)) {
+                withAnimation(GlassTheme.quintOutAnimation) {
                     store.stepCalendarMonth(1)
                 }
             } label: {
@@ -389,12 +397,24 @@ public struct AcademicCalendarPulseView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 33)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(fillStyle)
-                    .overlay(
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isSelected ? Color.clear : fillStyle)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(isSelected ? Color.clear : borderColor, lineWidth: cell.isToday ? 1.0 : 0.75)
+                        )
+
+                    if isSelected {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(borderColor, lineWidth: isSelected || cell.isToday ? 1.0 : 0.75)
-                    )
+                            .fill(fillStyle)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(borderColor, lineWidth: 1.05)
+                            )
+                            .matchedGeometryEffect(id: "SelectedCalendarDayLens", in: calendarNamespace)
+                    }
+                }
             )
             .contentShape(Rectangle())
         }

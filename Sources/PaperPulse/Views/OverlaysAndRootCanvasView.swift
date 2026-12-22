@@ -124,16 +124,28 @@ public struct AddRevisionOverlayView: View {
         store.researchWorks.filter { !$0.isArchived }
     }
 
+    private var editableWorks: [ResearchWorkProject] {
+        store.showArchivedWorks ? store.researchWorks : activeWorks
+    }
+
     private var isAppendingMode: Bool {
         interactionState.draftWorkMode == 1 && !activeWorks.isEmpty
+    }
+
+    private var isEditingMetadataMode: Bool {
+        interactionState.draftWorkMode == 2 && !store.researchWorks.isEmpty
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
                 Label(
-                    isAppendingMode ? "记录工作新进展 / 转投" : "新建科研工作投稿档案",
-                    systemImage: isAppendingMode ? "point.topleft.down.curvedto.point.bottomright.up" : "doc.badge.plus"
+                    isEditingMetadataMode
+                        ? "修改科研工作信息"
+                        : (isAppendingMode ? "记录工作新进展 / 转投" : "新建科研工作投稿档案"),
+                    systemImage: isEditingMetadataMode
+                        ? "pencil.and.outline"
+                        : (isAppendingMode ? "point.topleft.down.curvedto.point.bottomright.up" : "doc.badge.plus")
                 )
                 .font(.system(size: 13.8, weight: .bold, design: .rounded))
                 .lineLimit(1)
@@ -142,9 +154,10 @@ public struct AddRevisionOverlayView: View {
                 Spacer()
 
                 Button {
-                    withAnimation(.easeOut(duration: 0.18)) {
+                    withAnimation(GlassTheme.quintOutAnimation) {
                         store.isShowingAddRevision = false
                         store.editingWorkIDForNewEvent = nil
+                        store.editingExistingWorkMetadataID = nil
                     }
                 } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -155,28 +168,42 @@ public struct AddRevisionOverlayView: View {
                 .accessibilityLabel("关闭表单")
             }
 
-            if !activeWorks.isEmpty {
-                HStack(spacing: 6) {
-                    modeTabButton(title: "新建科研工作", mode: 0)
-                    modeTabButton(title: "已有工作新进展/转投", mode: 1)
+            if !activeWorks.isEmpty || isEditingMetadataMode {
+                HStack(spacing: 5) {
+                    modeTabButton(title: "新建工作", mode: 0)
+                    if !activeWorks.isEmpty {
+                        modeTabButton(title: "记新进展/转投", mode: 1)
+                    }
+                    modeTabButton(title: "修改信息", mode: 2)
                 }
             }
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 10) {
-                    if isAppendingMode {
-                        existingWorkPickerSection
-                    } else {
+                    if isEditingMetadataMode {
+                        if editableWorks.count > 1 {
+                            existingWorkPickerSection
+                        }
                         titleInputSection
-                    }
+                        venueInputSection
+                        domainSelectorSection
+                        rankOnlySelectorSection
+                        nextDeadlineSection
+                    } else {
+                        if isAppendingMode {
+                            existingWorkPickerSection
+                        } else {
+                            titleInputSection
+                        }
 
-                    eventKindPickerSection
-                    venueInputSection
-                    domainSelectorSection
-                    rankSelectorSection
-                    reviewMetadataSection
-                    nextDeadlineSection
-                    notesInputSection
+                        eventKindPickerSection
+                        venueInputSection
+                        domainSelectorSection
+                        rankSelectorSection
+                        reviewMetadataSection
+                        nextDeadlineSection
+                        notesInputSection
+                    }
                 }
             }
 
@@ -194,15 +221,23 @@ public struct AddRevisionOverlayView: View {
         let selected = interactionState.draftWorkMode == mode
         return Button {
             HapticEngine.subtleTick()
-            interactionState.draftWorkMode = mode
-            if mode == 1 {
-                let targetWork = activeWorks.first(where: { $0.id == interactionState.draftSelectedWorkID }) ?? activeWorks.first
-                if let work = targetWork {
-                    interactionState.draftSelectedWorkID = work.id
-                    if store.editingWorkIDForNewEvent == nil {
+            withAnimation(GlassTheme.quintOutAnimation) {
+                interactionState.draftWorkMode = mode
+                if mode == 1 || mode == 2 {
+                    let pool = mode == 2 ? store.researchWorks : activeWorks
+                    let targetWork = pool.first(where: { $0.id == interactionState.draftSelectedWorkID }) ?? pool.first
+                    if let work = targetWork {
+                        interactionState.draftSelectedWorkID = work.id
+                        interactionState.draftPaperTitle = work.title
                         interactionState.draftVenueAbbr = work.currentVenueAbbr
                         interactionState.draftDomain = work.domain
                         interactionState.draftRank = work.currentRank
+                        if mode == 2 {
+                            interactionState.draftHasNextDeadline = (work.nextDeadline != nil)
+                            if let ddl = work.nextDeadline {
+                                interactionState.draftDeadlineDate = ddl
+                            }
+                        }
                     }
                 }
             }
@@ -230,16 +265,24 @@ public struct AddRevisionOverlayView: View {
     }
 
     private var existingWorkPickerSection: some View {
-        fieldGroup(label: "选择要推进的科研工作") {
+        let pool = isEditingMetadataMode ? editableWorks : activeWorks
+        return fieldGroup(label: isEditingMetadataMode ? "选择要修改的工作档案" : "选择要推进的科研工作") {
             VStack(spacing: 4) {
-                ForEach(activeWorks) { work in
+                ForEach(pool) { work in
                     let selected = interactionState.draftSelectedWorkID == work.id
                     Button {
                         HapticEngine.subtleTick()
                         interactionState.draftSelectedWorkID = work.id
+                        interactionState.draftPaperTitle = work.title
                         interactionState.draftVenueAbbr = work.currentVenueAbbr
                         interactionState.draftDomain = work.domain
                         interactionState.draftRank = work.currentRank
+                        if isEditingMetadataMode {
+                            interactionState.draftHasNextDeadline = (work.nextDeadline != nil)
+                            if let ddl = work.nextDeadline {
+                                interactionState.draftDeadlineDate = ddl
+                            }
+                        }
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: selected ? "largecircle.fill.circle" : "circle")
@@ -461,16 +504,39 @@ public struct AddRevisionOverlayView: View {
         }
     }
 
-    private var nextDeadlineSection: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Toggle(isOn: $interactionState.draftHasNextDeadline) {
-                Text("设定下一步截稿 / 返修截止倒计时")
-                    .font(.system(size: 11, weight: .semibold))
+    private var rankOnlySelectorSection: some View {
+        fieldGroup(label: "当前目标 CCF 等级") {
+            HStack(spacing: 5) {
+                ForEach(CCFRank.standardTiers) { r in
+                    let selected = interactionState.draftRank == r
+                    let color = GlassTheme.rankColor(r)
+                    Button("CCF \(r.rawValue)") {
+                        interactionState.draftRank = r
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.2, weight: .bold))
                     .lineLimit(1)
-                    .foregroundStyle(GlassTheme.textSecondary)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(selected ? color : GlassTheme.textSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7)
+                            .fill(selected ? color.opacity(0.18) : Color.white.opacity(0.06))
+                    )
+                }
+                Spacer(minLength: 0)
             }
-            .toggleStyle(.switch)
-            .tint(GlassTheme.emerald)
+        }
+    }
+
+    private var nextDeadlineSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            GlassPillSwitch(
+                title: "设定下一步截稿 / 返修截止倒计时",
+                isOn: $interactionState.draftHasNextDeadline,
+                titleFont: .system(size: 11.2, weight: .semibold)
+            )
 
             if interactionState.draftHasNextDeadline {
                 DatePicker(
@@ -498,10 +564,13 @@ public struct AddRevisionOverlayView: View {
     private var footerButtons: some View {
         HStack(spacing: 8) {
             Button("取消") {
-                store.isShowingAddRevision = false
-                store.editingWorkIDForNewEvent = nil
+                withAnimation(GlassTheme.quintOutAnimation) {
+                    store.isShowingAddRevision = false
+                    store.editingWorkIDForNewEvent = nil
+                    store.editingExistingWorkMetadataID = nil
+                }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GlassPressButtonStyle())
             .font(.system(size: 12, weight: .medium))
             .lineLimit(1)
             .foregroundStyle(GlassTheme.textSecondary)
@@ -509,7 +578,7 @@ public struct AddRevisionOverlayView: View {
             .padding(.vertical, 7.5)
             .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
 
-            Button(isAppendingMode ? "记入投稿历程" : "建立工作档案") {
+            Button(isEditingMetadataMode ? "保存修改" : (isAppendingMode ? "记入投稿历程" : "建立工作档案")) {
                 HapticEngine.alignmentClick()
                 let cleanVenue = interactionState.draftVenueAbbr.trimmingCharacters(in: .whitespacesAndNewlines)
                 let fallbackVenue = store.prefilledRevisionVenue.isEmpty
@@ -518,7 +587,19 @@ public struct AddRevisionOverlayView: View {
                 let finalVenue = cleanVenue.isEmpty ? fallbackVenue : cleanVenue
                 let nextDDL: Date? = interactionState.draftHasNextDeadline ? interactionState.draftDeadlineDate : nil
 
-                if isAppendingMode {
+                if isEditingMetadataMode {
+                    let targetWorkID = interactionState.draftSelectedWorkID.isEmpty
+                        ? (store.editingExistingWorkMetadataID ?? store.researchWorks.first?.id ?? "")
+                        : interactionState.draftSelectedWorkID
+                    store.updateResearchWorkMetadata(
+                        workID: targetWorkID,
+                        title: interactionState.draftPaperTitle,
+                        venueAbbr: finalVenue,
+                        domain: interactionState.draftDomain,
+                        rank: interactionState.draftRank,
+                        nextDeadline: nextDDL
+                    )
+                } else if isAppendingMode {
                     let targetWorkID = interactionState.draftSelectedWorkID.isEmpty
                         ? (activeWorks.first?.id ?? "")
                         : interactionState.draftSelectedWorkID
@@ -550,10 +631,13 @@ public struct AddRevisionOverlayView: View {
                         nextDeadline: nextDDL
                     )
                 }
-                store.isShowingAddRevision = false
-                store.editingWorkIDForNewEvent = nil
+                withAnimation(GlassTheme.quintOutAnimation) {
+                    store.isShowingAddRevision = false
+                    store.editingWorkIDForNewEvent = nil
+                    store.editingExistingWorkMetadataID = nil
+                }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GlassPressButtonStyle())
             .font(.system(size: 12, weight: .bold))
             .lineLimit(1)
             .foregroundStyle(Color(red: 0.04, green: 0.14, blue: 0.06))
@@ -601,7 +685,7 @@ public struct SettingsOverlayView: View {
                     .foregroundStyle(GlassTheme.textPrimary)
                 Spacer()
                 Button {
-                    withAnimation(.easeOut(duration: 0.18)) {
+                    withAnimation(GlassTheme.quintOutAnimation) {
                         store.isShowingSettings = false
                     }
                 } label: {
@@ -621,6 +705,7 @@ public struct SettingsOverlayView: View {
                     dynamicEffectsSection
                     notificationToggleSection
                     reminderSettingsSection
+                    workspaceBackupSection
                 }
             }
 
@@ -679,18 +764,11 @@ public struct SettingsOverlayView: View {
                 .buttonStyle(.plain)
             }
 
-            Toggle(isOn: $store.preferences.autoHideWhenDocked) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("贴边时鼠标离开自动缩回边缘")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(GlassTheme.textPrimary)
-                    Text("缩回为屏幕边缘细玻璃条，鼠标移至屏幕边缘即自动滑出")
-                        .font(.system(size: 10))
-                        .foregroundStyle(GlassTheme.textMuted)
-                }
-            }
-            .toggleStyle(.switch)
-            .tint(GlassTheme.emerald)
+            GlassPillSwitch(
+                title: "贴边时鼠标离开自动缩回边缘",
+                subtitle: "缩回为屏幕边缘细玻璃条，鼠标移至屏幕边缘即自动滑出",
+                isOn: $store.preferences.autoHideWhenDocked
+            )
             .onChange(of: store.preferences.autoHideWhenDocked) { _, enabled in
                 if enabled && store.preferences.edgeDockSide == .none {
                     interactionState.snapToEdge(interactionState.flipDetailToLeft ? .right : .left, animated: true, showFeedback: false)
@@ -774,18 +852,11 @@ public struct SettingsOverlayView: View {
 
     private var dynamicEffectsSection: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Toggle(isOn: $store.preferences.enableDynamicEffects) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("开启灵动脉搏与光学追光动效")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(GlassTheme.textPrimary)
-                    Text("含实时心电脉冲、光标追随玻璃折射、数字翻牌与录用流光礼花（后台隐藏时自动 0 功耗休眠）")
-                        .font(.system(size: 10))
-                        .foregroundStyle(GlassTheme.textMuted)
-                }
-            }
-            .toggleStyle(.switch)
-            .tint(GlassTheme.emerald)
+            GlassPillSwitch(
+                title: "开启灵动脉搏与光学追光动效",
+                subtitle: "含实时心电脉冲、光标追随玻璃折射、数字翻牌与录用流光礼花（后台隐藏时自动 0 功耗休眠）",
+                isOn: $store.preferences.enableDynamicEffects
+            )
 
             if store.preferences.enableDynamicEffects {
                 HStack(spacing: 6) {
@@ -838,18 +909,11 @@ public struct SettingsOverlayView: View {
     }
 
     private var notificationToggleSection: some View {
-        Toggle(isOn: $store.preferences.notifyAllWatchedAndRevisions) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("开启已关注与个人在研节点系统推送提醒")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(GlassTheme.textPrimary)
-                Text("按下方提前天数及截稿前 3 小时自动发送 macOS 本地通知")
-                    .font(.system(size: 10))
-                    .foregroundStyle(GlassTheme.textMuted)
-            }
-        }
-        .toggleStyle(.switch)
-        .tint(GlassTheme.emerald)
+        GlassPillSwitch(
+            title: "开启已关注与个人在研节点系统推送提醒",
+            subtitle: "按下方提前天数及截稿前 3 小时自动发送 macOS 本地通知",
+            isOn: $store.preferences.notifyAllWatchedAndRevisions
+        )
         .onChange(of: store.preferences.notifyAllWatchedAndRevisions) { _, enabled in
             if enabled {
                 Task { await store.scheduleSystemNotifications() }
@@ -930,6 +994,86 @@ public struct SettingsOverlayView: View {
                         )
                 }
                 .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var workspaceBackupSection: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("科研档案跨机备份与迁移 (macOS ↔ Windows)")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(GlassTheme.textSecondary)
+
+            HStack(spacing: 8) {
+                Button {
+                    exportWorkspaceBackupJSON()
+                } label: {
+                    Label("导出备份 (.json)", systemImage: "square.and.arrow.up")
+                        .font(.system(size: 11.2, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(GlassTheme.emerald)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(GlassTheme.emerald.opacity(0.14))
+                        )
+                }
+                .buttonStyle(GlassPressButtonStyle())
+
+                Button {
+                    importWorkspaceBackupJSON()
+                } label: {
+                    Label("导入恢复备份", systemImage: "square.and.arrow.down")
+                        .font(.system(size: 11.2, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(GlassTheme.textPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(Color.white.opacity(0.08))
+                        )
+                }
+                .buttonStyle(GlassPressButtonStyle())
+            }
+        }
+    }
+
+    private func exportWorkspaceBackupJSON() {
+        do {
+            let data = try store.exportPortableBackupData()
+            let fmt = DateFormatter()
+            fmt.dateFormat = "yyyy-MM-dd"
+            let savePanel = NSSavePanel()
+            savePanel.nameFieldStringValue = "PaperPulse-Backup-\(fmt.string(from: Date())).json"
+            savePanel.allowedContentTypes = [.json]
+            NSApp.activate(ignoringOtherApps: true)
+            if savePanel.runModal() == .OK, let url = savePanel.url {
+                try data.write(to: url, options: .atomic)
+                store.showToast("已导出完整科研档案至 \(url.lastPathComponent)")
+            }
+        } catch {
+            store.showToast("导出备份失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func importWorkspaceBackupJSON() {
+        let openPanel = NSOpenPanel()
+        openPanel.allowedContentTypes = [.json]
+        openPanel.canChooseFiles = true
+        openPanel.canChooseDirectories = false
+        openPanel.allowsMultipleSelection = false
+        openPanel.prompt = "导入恢复"
+        NSApp.activate(ignoringOtherApps: true)
+        if openPanel.runModal() == .OK, let url = openPanel.url {
+            do {
+                let data = try Data(contentsOf: url)
+                _ = try store.importPortableBackupData(data)
+            } catch {
+                store.showToast("导入失败：无效的 PaperPulse 备份文件")
             }
         }
     }

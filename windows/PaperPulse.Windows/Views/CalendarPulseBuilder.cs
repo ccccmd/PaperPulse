@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using PaperPulse.Core.Models;
 using PaperPulse.Core.Services;
 using Shapes = System.Windows.Shapes;
@@ -17,7 +18,8 @@ namespace PaperPulse.Windows.Views
             PaperPulseStore store,
             Action onOpenPrefilledWorkForm,
             Action onClearChartHover,
-            Action onRequestRebuild)
+            Action onRequestRebuild,
+            bool animateTransitions = false)
         {
             var snap = store.CurrentCalendarSnapshot();
             var todayKey = CalendarDayKey.FromDate(store.Now);
@@ -57,6 +59,18 @@ namespace PaperPulse.Windows.Views
 
             // 5. 6x7 Interactive Frosted-Glass Month Grid
             var grid = BuildMonthGrid(store, snap, onClearChartHover, onRequestRebuild);
+            if (animateTransitions && store.Preferences.EnableDynamicEffects)
+            {
+                var slideOffset = store.CalendarSlideDirection >= 0 ? 10.0 : -10.0;
+                var translate = new TranslateTransform(slideOffset, 0);
+                grid.RenderTransform = translate;
+                translate.BeginAnimation(
+                    TranslateTransform.XProperty,
+                    new DoubleAnimation(slideOffset, 0.0, TimeSpan.FromMilliseconds(180))
+                    {
+                        EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut }
+                    });
+            }
             DockPanel.SetDock(grid, Dock.Top);
             dock.Children.Add(grid);
 

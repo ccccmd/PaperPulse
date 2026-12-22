@@ -569,6 +569,146 @@ namespace PaperPulse.Tests
                     1916, 360, monA.WorkArea, EdgeDockSide.Right, flipDetailToLeft: true, handleTop: 300, handleBottom: 432);
                 Expect(!seamNoise.ShouldAnticipate && !seamNoise.ShouldUntuck && seamHit.ShouldAnticipate && seamHit.ShouldUntuck,
                     "Multi-monitor internal seam bounds must prevent adjacent-monitor cursor movement from falsely untucking edge handle");
+
+                // 6. V2.5 4-Role Audit Enhancements: Bezier Laser Curve Lock, +-5d Collision Radar, Portable Cross-Platform Backup, Instant Undo, Metadata Edit & Keyboard Nav
+                var bezQuarter = MotionEffectsMath.HorizontalTangentBezierPoint(0, 80, 100, 20, 0.25);
+                var bezHalf = MotionEffectsMath.SparklineBezierPoint(new[] { (0.0, 80.0), (100.0, 20.0) }, 0.50);
+                Expect(Math.Abs(bezQuarter.Y - 70.625) < 0.01 && Math.Abs(bezHalf.X - 50.0) < 0.01 && Math.Abs(bezHalf.Y - 50.0) < 0.01,
+                    $"Sparkline laser orb must lock onto exact horizontal-tangent Cubic Bezier curve (expected y=70.625 at t=0.25, got {bezQuarter.Y})");
+
+                var colNow = DateTimeOffset.UtcNow;
+                var inspectedTarget = new TrackedDisplayItem
+                {
+                    Id = "conf-AI-icml27",
+                    WatchKey = "conf:AI:ICML",
+                    Category = TrackedCategory.ConferenceSubmission,
+                    Abbr = "ICML",
+                    FullName = "ICML",
+                    Domain = CCFDomain.AI,
+                    Rank = CCFRank.A,
+                    MilestoneKind = MilestoneKind.PaperDeadline,
+                    TargetDate = colNow.AddDays(10)
+                };
+                var collidingPersonal = new TrackedDisplayItem
+                {
+                    Id = "work-col-1",
+                    WatchKey = "work:col-1",
+                    Category = TrackedCategory.PersonalRevision,
+                    Abbr = "TPAMI",
+                    FullName = "Diffusive-KV",
+                    Domain = CCFDomain.AI,
+                    Rank = CCFRank.A,
+                    MilestoneKind = MilestoneKind.PersonalRevision,
+                    TargetDate = colNow.AddDays(12)
+                };
+                var sameWatchSibling = new TrackedDisplayItem
+                {
+                    Id = "conf-AI-icml27-reb",
+                    WatchKey = "conf:AI:ICML",
+                    Category = TrackedCategory.NotificationAndRebuttal,
+                    Abbr = "ICML",
+                    FullName = "ICML Rebuttal",
+                    Domain = CCFDomain.AI,
+                    Rank = CCFRank.A,
+                    MilestoneKind = MilestoneKind.RebuttalDeadline,
+                    TargetDate = colNow.AddDays(11)
+                };
+                var farFutureConf = new TrackedDisplayItem
+                {
+                    Id = "conf-DB-vldb27",
+                    WatchKey = "conf:DB:VLDB",
+                    Category = TrackedCategory.ConferenceSubmission,
+                    Abbr = "VLDB",
+                    FullName = "VLDB",
+                    Domain = CCFDomain.DB,
+                    Rank = CCFRank.A,
+                    MilestoneKind = MilestoneKind.PaperDeadline,
+                    TargetDate = colNow.AddDays(22)
+                };
+                var detectedCollisions = WorkspaceBackupAndCollisionEngine.DetectCollisions(
+                    inspectedTarget,
+                    new[] { inspectedTarget, collidingPersonal, sameWatchSibling, farFutureConf },
+                    colNow);
+                Expect(detectedCollisions.Count == 1 && detectedCollisions[0].OtherItemId == "work-col-1" && detectedCollisions[0].IsPersonalWork,
+                    "Deadline Collision Radar must detect +-5d crunch-week collision while ignoring same-watchKey & >5d items");
+
+                // Store Undo Snapshot, Edit Work Metadata, Cross-Platform Backup JSON, Keyboard Navigation & Filter Reset
+                var v25Dir = Path.Combine(tmpDir, "v25-store");
+                var v25Store = new PaperPulseStore(new PaperPulseDataService(v25Dir));
+                var createdWork = v25Store.CreateResearchWork(
+                    "Original Draft Title",
+                    "ASPLOS",
+                    CCFDomain.DS,
+                    CCFRank.A,
+                    SubmissionEventKind.Drafting,
+                    colNow.AddDays(-2),
+                    null,
+                    null,
+                    "init",
+                    colNow.AddDays(20));
+
+                v25Store.UpdateResearchWorkMetadata(
+                    createdWork.Id,
+                    "Refined CXL-Memory Title",
+                    "OSDI",
+                    CCFDomain.DS,
+                    CCFRank.A,
+                    colNow.AddDays(35));
+                Expect(v25Store.ResearchWorks[0].Title == "Refined CXL-Memory Title" &&
+                       v25Store.ResearchWorks[0].CurrentVenueAbbr == "OSDI" &&
+                       v25Store.ResearchWorks[0].VenueTrailSummary == "OSDI",
+                    "UpdateResearchWorkMetadata must rename work title, venue, and single-step drafting trail cleanly");
+
+                v25Store.AppendJourneyEvent(
+                    createdWork.Id,
+                    SubmissionEventKind.MajorRevision,
+                    colNow,
+                    "TOCS",
+                    CCFDomain.DS,
+                    CCFRank.A,
+                    "TOCS-26-99",
+                    "R1: Minor, R2: Major",
+                    "Add tail-latency benchmark",
+                    colNow.AddDays(40));
+                var secondEvId = v25Store.ResearchWorks[0].LatestEvent!.Id;
+                v25Store.DeleteJourneyEvent(createdWork.Id, secondEvId);
+                Expect(v25Store.ResearchWorks[0].Events.Count == 1 && v25Store.CanUndoDelete,
+                    "DeleteJourneyEvent must arm Instant Undo Snapshot");
+                var undoneEv = v25Store.UndoLastDelete();
+                Expect(undoneEv && v25Store.ResearchWorks[0].Events.Count == 2 && !v25Store.CanUndoDelete,
+                    "UndoLastDelete must restore deleted journey event losslessly");
+
+                v25Store.DeleteResearchWork(createdWork.Id);
+                Expect(v25Store.ResearchWorks.Count == 0 && v25Store.CanUndoDelete,
+                    "DeleteResearchWork must remove work and arm Instant Undo Snapshot");
+                var undoneWork = v25Store.UndoLastDelete();
+                Expect(undoneWork && v25Store.ResearchWorks.Count == 1 && v25Store.ResearchWorks[0].Title == "Refined CXL-Memory Title",
+                    "UndoLastDelete must restore deleted ResearchWorkProject with full multi-step history");
+
+                v25Store.Preferences.WatchedVenueKeys.Add("conf:DS:OSDI");
+                var backupJson = v25Store.ExportPortableBackupJson();
+                Expect(backupJson.Contains("\"majorRevision\"", StringComparison.Ordinal),
+                    "ExportPortableBackupJson must emit canonical camelCase event kind interoperable with macOS");
+
+                var restoredStore = new PaperPulseStore(new PaperPulseDataService(Path.Combine(tmpDir, "v25-restored")));
+                var imported = restoredStore.ImportPortableBackupJson(backupJson);
+                Expect(imported.ImportedWorks == 1 &&
+                       restoredStore.ResearchWorks[0].Events.Count == 2 &&
+                       restoredStore.ResearchWorks[0].LatestEvent?.Kind == SubmissionEventKind.MajorRevision &&
+                       restoredStore.Preferences.WatchedVenueKeys.Contains("conf:DS:OSDI"),
+                    "ImportPortableBackupJson must restore works, events, and watched venues losslessly");
+
+                var firstNav = v25Store.MoveKeyboardSelection(1);
+                var secondNav = v25Store.MoveKeyboardSelection(1);
+                Expect(firstNav != null && secondNav != null && v25Store.PinnedItem?.Id == secondNav.Id,
+                    "MoveKeyboardSelection must step cleanly across visible expanded items and update PinnedItem");
+
+                v25Store.SearchText = "nonexistent-xyz-query";
+                v25Store.FocusOnlyDomain(CCFDomain.CG);
+                Expect(v25Store.HasCustomFilterOrSearch, "HasCustomFilterOrSearch must detect narrow search/domain filter");
+                v25Store.ResetAllFiltersAndSearch();
+                Expect(!v25Store.HasCustomFilterOrSearch && v25Store.Preferences.EnabledDomains.Count == 10 && v25Store.Preferences.EnabledRanks.Count == 3,
+                    "ResetAllFiltersAndSearch must restore empty search, all 10 CCF domains, and all 3 CCF tiers");
             }
             finally
             {

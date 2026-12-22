@@ -49,12 +49,23 @@ namespace PaperPulse.Windows.Views
             hero.Margin = new Thickness(0, 11, 0, 0);
             rootStack.Children.Add(hero);
 
-            // 3. Hard Abstract Lock Warning (96h)
+            // 3. Hard Abstract Lock Warning (96h) + +-5d Deadline Collision Radar
             if (DeadlineTimeEngine.HasHardAbstractLockWarning(item, store.Now))
             {
                 var lockBox = BuildHardAbstractLockCallout();
                 lockBox.Margin = new Thickness(0, 10, 0, 0);
                 rootStack.Children.Add(lockBox);
+            }
+
+            if (!isStaticShareRender)
+            {
+                var collisions = store.DeadlineCollisions(item);
+                if (collisions.Count > 0)
+                {
+                    var colBox = BuildDeadlineCollisionCallout(collisions, store, onRequestRebuild);
+                    colBox.Margin = new Thickness(0, 9, 0, 0);
+                    rootStack.Children.Add(colBox);
+                }
             }
 
             // 4. 4-Stage Conference Lifecycle Track
@@ -588,6 +599,82 @@ namespace PaperPulse.Windows.Views
             };
         }
 
+        private static FrameworkElement BuildDeadlineCollisionCallout(
+            System.Collections.Generic.IReadOnlyList<DeadlineCollisionAlert> alerts,
+            PaperPulseStore store,
+            Action onRequestRebuild)
+        {
+            var stack = new StackPanel { Orientation = Orientation.Vertical };
+            stack.Children.Add(new TextBlock
+            {
+                Text = "⚡ 截稿撞期雷达 (±5 天内多重死线预警)",
+                FontFamily = GlassTheme.UiFont,
+                FontSize = 9.8,
+                FontWeight = FontWeights.Bold,
+                Foreground = GlassTheme.LockAmberBrush,
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+
+            foreach (var alert in alerts)
+            {
+                var capturedId = alert.OtherItemId;
+                var row = new DockPanel
+                {
+                    LastChildFill = true,
+                    Background = Brushes.Transparent,
+                    Cursor = Cursors.Hand,
+                    Tag = "Interactive",
+                    Margin = new Thickness(0, 1.5, 0, 1.5)
+                };
+                var arrow = new TextBlock
+                {
+                    Text = "›",
+                    FontFamily = GlassTheme.UiFont,
+                    FontSize = 11,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = GlassTheme.TextMutedBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(4, 0, 0, 0)
+                };
+                DockPanel.SetDock(arrow, Dock.Right);
+                row.Children.Add(arrow);
+
+                var rb = GlassTheme.CreateRankBadge(alert.OtherRank);
+                rb.Margin = new Thickness(0, 0, 5, 0);
+                DockPanel.SetDock(rb, Dock.Left);
+                row.Children.Add(rb);
+
+                row.Children.Add(new TextBlock
+                {
+                    Text = alert.SummaryText,
+                    FontFamily = GlassTheme.UiFont,
+                    FontSize = 9.9,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = GlassTheme.TextPrimaryBrush,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+
+                row.MouseLeftButtonUp += (_, e) =>
+                {
+                    e.Handled = true;
+                    store.FocusDisplayItemById(capturedId);
+                    onRequestRebuild();
+                };
+                stack.Children.Add(row);
+            }
+
+            return new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Background = GlassTheme.AlphaBrush(GlassTheme.LockAmberColor, 0.11),
+                BorderBrush = GlassTheme.AlphaBrush(GlassTheme.LockAmberColor, 0.38),
+                BorderThickness = new Thickness(0.85),
+                Padding = new Thickness(8, 6.5, 8, 6.5),
+                Child = stack
+            };
+        }
+
         private static Border CreateMiniCalendarJumpPill(string label, string tooltip, Action onClick)
         {
             var b = new Border
@@ -920,6 +1007,7 @@ namespace PaperPulse.Windows.Views
                     Canvas.SetTop(laserTip, coords[0].Y - 3.5);
                     canvas.Children.Add(laserTip);
 
+                    var tupleCoords = coords.Select(pt => (pt.X, pt.Y)).ToArray();
                     var tipStart = Environment.TickCount64;
                     var tipTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
                     tipTimer.Tick += (_, _) =>
@@ -934,11 +1022,7 @@ namespace PaperPulse.Windows.Views
                             tipTimer.Stop();
                             return;
                         }
-                        var floatIdx = (coords.Length - 1) * eased;
-                        var seg = Math.Clamp((int)Math.Floor(floatIdx), 0, coords.Length - 2);
-                        var lt = floatIdx - seg;
-                        var tx = coords[seg].X + (coords[seg + 1].X - coords[seg].X) * lt;
-                        var ty = coords[seg].Y + (coords[seg + 1].Y - coords[seg].Y) * lt;
+                        var (tx, ty) = MotionEffectsMath.SparklineBezierPoint(tupleCoords, eased);
                         Canvas.SetLeft(laserTip, tx - 3.5);
                         Canvas.SetTop(laserTip, ty - 3.5);
                         laserTip.Opacity = 1.0;
@@ -1194,7 +1278,8 @@ namespace PaperPulse.Windows.Views
             Action onRequestRebuild)
         {
             var maskPersonal = store.IsPrivacyMaskActive;
-            var events = work.ChronologicalEvents;
+            var displayEvents = work.ChronologicalEvents.AsEnumerable().Reverse().ToList();
+            var needsScroll = displayEvents.Count >= 4 && !isStaticShareRender;
             var outer = new StackPanel { Orientation = Orientation.Vertical };
 
             var hdr = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 7) };
@@ -1205,7 +1290,7 @@ namespace PaperPulse.Windows.Views
                 Padding = new Thickness(6, 1.5, 6, 1.5),
                 Child = new TextBlock
                 {
-                    Text = $"{events.Count} 步",
+                    Text = $"{displayEvents.Count} 步",
                     FontFamily = GlassTheme.UiFont,
                     FontSize = 9.5,
                     FontWeight = FontWeights.Bold,
@@ -1247,7 +1332,7 @@ namespace PaperPulse.Windows.Views
             }
             hdr.Children.Add(new TextBlock
             {
-                Text = $"投稿全历程档案 ({work.VenueTrailSummary})",
+                Text = $"投稿轨迹 · {work.VenueTrailSummary}",
                 FontFamily = GlassTheme.UiFont,
                 FontSize = 10.5,
                 FontWeight = FontWeights.SemiBold,
@@ -1257,13 +1342,14 @@ namespace PaperPulse.Windows.Views
             outer.Children.Add(hdr);
 
             var listStack = new StackPanel { Orientation = Orientation.Vertical };
-            for (var idx = 0; idx < events.Count; idx++)
+            for (var idx = 0; idx < displayEvents.Count; idx++)
             {
-                var ev = events[idx];
-                var isLast = idx == events.Count - 1;
+                var ev = displayEvents[idx];
+                var isBottomRow = idx == displayEvents.Count - 1;
+                var isLatestMilestone = idx == 0 && displayEvents.Count > 1;
                 var nodeBrush = EventKindBrush(ev.Kind);
 
-                var rowGrid = new Grid { Margin = new Thickness(0, 0, 0, isLast ? 2 : 8) };
+                var rowGrid = new Grid { Margin = new Thickness(0, 0, 0, isBottomRow ? 2 : 8) };
                 rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
                 rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
@@ -1318,7 +1404,7 @@ namespace PaperPulse.Windows.Views
                 var rightCol = new StackPanel { Orientation = Orientation.Vertical };
                 var topLine = new DockPanel { LastChildFill = false };
 
-                if (events.Count > 1 && !isStaticShareRender)
+                if (displayEvents.Count > 1 && !isStaticShareRender)
                 {
                     var delTxt = new TextBlock
                     {
@@ -1327,7 +1413,8 @@ namespace PaperPulse.Windows.Views
                         Foreground = GlassTheme.TextMutedBrush,
                         Cursor = Cursors.Hand,
                         Margin = new Thickness(5, 0, 0, 0),
-                        VerticalAlignment = VerticalAlignment.Center
+                        VerticalAlignment = VerticalAlignment.Center,
+                        ToolTip = "移除此条记录（可按 Ctrl+Z 撤销）"
                     };
                     var capturedEvId = ev.Id;
                     delTxt.MouseLeftButtonUp += (_, e) =>
@@ -1380,10 +1467,29 @@ namespace PaperPulse.Windows.Views
                 {
                     Text = ev.Kind.Label(),
                     FontFamily = GlassTheme.UiFont,
-                    FontSize = 10.2,
+                    FontSize = 10.1,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = nodeBrush
                 });
+                if (isLatestMilestone)
+                {
+                    leftMeta.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(5),
+                        Background = GlassTheme.AlphaBrush(GlassTheme.EmeraldColor, 0.16),
+                        Padding = new Thickness(4, 0.6, 4, 0.8),
+                        Margin = new Thickness(4, 0, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = new TextBlock
+                        {
+                            Text = "当前",
+                            FontFamily = GlassTheme.UiFont,
+                            FontSize = 8.2,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = GlassTheme.EmeraldBrush
+                        }
+                    });
+                }
                 topLine.Children.Add(leftMeta);
                 rightCol.Children.Add(topLine);
 
@@ -1455,12 +1561,14 @@ namespace PaperPulse.Windows.Views
                 BorderBrush = GlassTheme.WhiteAlpha(0.09),
                 BorderThickness = new Thickness(0.8),
                 Padding = new Thickness(9),
-                Child = new ScrollViewer
-                {
-                    MaxHeight = isStaticShareRender ? 280 : 210,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
-                    Content = listStack
-                }
+                Child = needsScroll
+                    ? new ScrollViewer
+                    {
+                        MaxHeight = 208,
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                        Content = listStack
+                    }
+                    : listStack
             };
             outer.Children.Add(timelineBox);
 
@@ -1472,14 +1580,15 @@ namespace PaperPulse.Windows.Views
                 {
                     CornerRadius = new CornerRadius(12),
                     Background = GlassTheme.EmeraldBrush,
-                    Padding = new Thickness(10, 5, 10, 5),
-                    Margin = new Thickness(0, 0, 6, 0),
+                    Padding = new Thickness(9.5, 5, 9.5, 5),
+                    Margin = new Thickness(0, 0, 5, 0),
                     Cursor = Cursors.Hand,
+                    Tag = "Interactive",
                     Child = new TextBlock
                     {
-                        Text = "⊕ 记录新进展 / 转投",
+                        Text = "⊕ 记新进展 / 转投",
                         FontFamily = GlassTheme.UiFont,
-                        FontSize = 10.5,
+                        FontSize = 10.3,
                         FontWeight = FontWeights.Bold,
                         Foreground = GlassTheme.DarkBadgeFgBrush
                     }
@@ -1492,17 +1601,44 @@ namespace PaperPulse.Windows.Views
                 };
                 btnRow.Children.Add(addStepBtn);
 
+                var editMetaBtn = new Border
+                {
+                    CornerRadius = new CornerRadius(12),
+                    Background = GlassTheme.WhiteAlpha(0.08),
+                    Padding = new Thickness(8, 5, 8, 5),
+                    Margin = new Thickness(0, 0, 5, 0),
+                    Cursor = Cursors.Hand,
+                    Tag = "Interactive",
+                    ToolTip = "修改工作标题、当前目标刊物或待办截止日期",
+                    Child = new TextBlock
+                    {
+                        Text = "✎ 编辑",
+                        FontFamily = GlassTheme.UiFont,
+                        FontSize = 10.2,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = GlassTheme.TextPrimaryBrush
+                    }
+                };
+                editMetaBtn.MouseLeftButtonUp += (_, e) =>
+                {
+                    e.Handled = true;
+                    store.OpenEditWorkMetadata(work.Id);
+                    onRequestRebuild();
+                };
+                btnRow.Children.Add(editMetaBtn);
+
                 var archBtn = new Border
                 {
                     CornerRadius = new CornerRadius(12),
                     Background = work.IsArchived ? GlassTheme.AlphaBrush(GlassTheme.EmeraldColor, 0.16) : GlassTheme.WhiteAlpha(0.08),
-                    Padding = new Thickness(9, 5, 9, 5),
+                    Padding = new Thickness(8, 5, 8, 5),
                     Cursor = Cursors.Hand,
+                    Tag = "Interactive",
                     Child = new TextBlock
                     {
-                        Text = work.IsArchived ? "恢复在研" : "归档完结",
+                        Text = work.IsArchived ? "恢复" : "归档",
                         FontFamily = GlassTheme.UiFont,
-                        FontSize = 10.5,
+                        FontSize = 10.2,
                         FontWeight = FontWeights.Medium,
                         Foreground = work.IsArchived ? GlassTheme.EmeraldBrush : GlassTheme.TextSecondaryBrush
                     }
@@ -1522,7 +1658,8 @@ namespace PaperPulse.Windows.Views
                     CornerRadius = new CornerRadius(13),
                     Background = GlassTheme.AlphaBrush(GlassTheme.UrgentCoralColor, 0.14),
                     Cursor = Cursors.Hand,
-                    ToolTip = "删除该工作档案",
+                    Tag = "Interactive",
+                    ToolTip = "删除该工作档案（支持 6 秒内一键撤销或按 Ctrl+Z 恢复）",
                     Child = new TextBlock
                     {
                         Text = "🗑",

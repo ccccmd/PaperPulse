@@ -44,6 +44,7 @@ public final class CCFDataStore: ObservableObject {
     @Published public var searchText: String = ""
     @Published public var isShowingAddRevision: Bool = false
     @Published public var editingWorkIDForNewEvent: String?
+    @Published public var editingExistingWorkMetadataID: String?
     @Published public var prefilledRevisionVenue: String = ""
     @Published public var prefilledRevisionDomain: CCFDomain = .DS
     @Published public var prefilledRevisionRank: CCFRank = .A
@@ -56,6 +57,7 @@ public final class CCFDataStore: ObservableObject {
     @Published public var calendarYear: Int = CalendarDayKey(date: Date()).year
     @Published public var calendarMonth: Int = CalendarDayKey(date: Date()).month
     @Published public var selectedCalendarDay: CalendarDayKey = CalendarDayKey(date: Date())
+    @Published public var calendarSlideDirection: Int = 1
 
     // Data & Preferences
     @Published public var preferences: UserPreferences {
@@ -122,6 +124,7 @@ public final class CCFDataStore: ObservableObject {
     @Published public private(set) var isSyncing: Bool = false
     @Published public private(set) var lastSyncDate: Date?
     @Published public var toastMessage: String?
+    @Published public private(set) var canUndoDelete: Bool = false
 
     // Dynamic Motion Event Tokens (Celebration Foil Confetti & Sprint Rim Ignition)
     @Published public private(set) var celebrationBurstToken: Int = 0
@@ -151,6 +154,13 @@ public final class CCFDataStore: ObservableObject {
     private var clockTimer: Timer?
     private var refreshTimer: Timer?
     private var preferencesSaveTask: Task<Void, Never>?
+    private var undoExpiryTask: Task<Void, Never>?
+    private var deletedWorksUndoSnapshot: [ResearchWorkProject]?
+    private var deletedPinnedWorkID: String?
+
+    private struct SyncStatusRecord: Codable {
+        var lastSyncDate: Date
+    }
 
     public init(service: CCFDataService = CCFDataService(), enableBackgroundNetworking: Bool = true) {
         self.service = service
@@ -180,6 +190,7 @@ public final class CCFDataStore: ObservableObject {
         let loadedDiffs = service.loadUserFile([FeedDiffNotice].self, fileName: "feed_diffs.json") ?? []
         self.diffNotices = loadedDiffs
         self.activeSprint = service.loadUserFile(ActiveSprintConfig.self, fileName: "active_sprint.json")
+        self.lastSyncDate = service.loadUserFile(SyncStatusRecord.self, fileName: "sync_status.json")?.lastSyncDate
 
         refreshSprintPDFStatus()
         recomputeAll()
@@ -198,6 +209,7 @@ public final class CCFDataStore: ObservableObject {
         refreshTimer?.invalidate()
         refreshTimer = nil
         preferencesSaveTask?.cancel()
+        undoExpiryTask?.cancel()
     }
 
     private func scheduleDebouncedPreferencesSave() {
@@ -416,11 +428,55 @@ public final class CCFDataStore: ObservableObject {
     }
 
     public func jumpToRelayTarget(_ relay: RelayRecommendation) {
-        let pool = unfilteredConferences + unfilteredSpecialIssues + unfilteredJournals + unfilteredNotifications
-        if let match = pool.first(where: { $0.id == relay.targetItemID }) {
-            pinnedItem = match
-            hoveredItem = match
+        _ = focusDisplayItem(byID: relay.targetItemID)
+    }
+
+    @discardableResult
+    public func focusDisplayItem(byID id: String) -> TrackedDisplayItem? {
+        guard let match = resolveDisplayItem(byID: id) else { return nil }
+        pinnedItem = match
+        hoveredItem = match
+        return match
+    }
+
+    /// 检测目标条目未来截止日 ±5 天内是否与其他已关注会议/特刊或在研个人投稿撞期
+    public func deadlineCollisions(for item: TrackedDisplayItem) -> [DeadlineCollisionAlert] {
+        WorkspaceBackupAndCollisionEngine.detectCollisions(
+            for: item,
+            candidates: allWatchedAndPersonalTargets,
+            now: now
+        )
+    }
+
+    /// 数据源同步新鲜度状态文案（供底部工具栏展示与悬浮提示）
+    public var syncStatusLabel: String {
+        if isSyncing { return "同步中..." }
+        guard let last = lastSyncDate else { return "离线库就绪" }
+        if now.timeIntervalSince(last) < 90 {
+            return "刚刚同步"
         }
+        let fmt = DateFormatter()
+        if Calendar.current.isDateInToday(last) {
+            fmt.dateFormat = "HH:mm 已同步"
+        } else {
+            fmt.dateFormat = "MM-dd 已同步"
+        }
+        return fmt.string(from: last)
+    }
+
+    /// 当前是否处于非默认搜索词或学科/等级子集过滤状态（供空列表一键恢复）
+    public var hasCustomFilterOrSearch: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+        preferences.enabledDomains.count < CCFDomain.allCases.count ||
+        preferences.enabledRanks.count < CCFRank.standardTiers.count
+    }
+
+    public func resetAllFiltersAndSearch() {
+        searchText = ""
+        preferences.enabledDomains = Set(CCFDomain.allCases)
+        preferences.enabledRanks = Set(CCFRank.standardTiers)
+        recomputeAll()
+        showToast("已重置全部搜索与学科/等级筛选")
     }
 
     /// 供 macOS 顶部状态栏展示的最近重点关注项
@@ -663,6 +719,8 @@ public final class CCFDataStore: ObservableObject {
             showToast("至少保留一条初始历程记录，如需移除请删除整个工作")
             return
         }
+        let prevWorks = researchWorks
+        let prevPinnedWorkID = pinnedItem?.workProject?.id
         updated.events.removeAll { $0.id == eventID }
         if let latest = updated.latestEvent {
             updated.currentVenueAbbr = latest.venueAbbr
@@ -675,6 +733,11 @@ public final class CCFDataStore: ObservableObject {
         if let refreshedItem = (unfilteredActiveWorks + unfilteredArchivedWorks).first(where: { $0.workProject?.id == workID }) {
             pinnedItem = refreshedItem
         }
+        armUndoSnapshot(
+            previousWorks: prevWorks,
+            previousPinnedWorkID: prevPinnedWorkID,
+            message: "已移除一条投稿节点"
+        )
         Task { await scheduleSystemNotifications() }
     }
 
@@ -696,6 +759,9 @@ public final class CCFDataStore: ObservableObject {
     }
 
     public func deleteResearchWork(_ workID: String) {
+        guard let target = researchWorks.first(where: { $0.id == workID }) else { return }
+        let prevWorks = researchWorks
+        let prevPinnedWorkID = pinnedItem?.workProject?.id
         researchWorks.removeAll { $0.id == workID }
         if activeSprint?.targetWatchKey == "work:\(workID)" {
             activeSprint = nil
@@ -703,8 +769,102 @@ public final class CCFDataStore: ObservableObject {
         if pinnedItem?.workProject?.id == workID {
             pinnedItem = nil
         }
-        showToast("已删除该科研工作档案")
+        armUndoSnapshot(
+            previousWorks: prevWorks,
+            previousPinnedWorkID: prevPinnedWorkID,
+            message: "已删除《\(target.title)》"
+        )
         Task { await scheduleSystemNotifications() }
+    }
+
+    @discardableResult
+    public func undoLastDelete() -> Bool {
+        guard canUndoDelete, let snapshotWorks = deletedWorksUndoSnapshot else { return false }
+        let restorePinID = deletedPinnedWorkID
+        undoExpiryTask?.cancel()
+        canUndoDelete = false
+        deletedWorksUndoSnapshot = nil
+        deletedPinnedWorkID = nil
+
+        researchWorks = snapshotWorks
+        if let pinID = restorePinID,
+           let restored = (unfilteredActiveWorks + unfilteredArchivedWorks).first(where: { $0.workProject?.id == pinID }) {
+            pinnedItem = restored
+        }
+        showToast("↩ 已恢复刚删除的科研记录")
+        Task { await scheduleSystemNotifications() }
+        return true
+    }
+
+    public func openEditWorkMetadata(workID: String) {
+        guard let work = researchWorks.first(where: { $0.id == workID }) else { return }
+        editingExistingWorkMetadataID = work.id
+        editingWorkIDForNewEvent = nil
+        prefilledRevisionVenue = work.currentVenueAbbr
+        prefilledRevisionDomain = work.domain
+        prefilledRevisionRank = work.currentRank
+        prefilledTargetDeadline = work.nextDeadline
+        prefilledEventDate = nil
+        isExpanded = true
+        isShowingDomainPopover = false
+        isShowingSettings = false
+        isShowingAddRevision = true
+    }
+
+    public func updateResearchWorkMetadata(
+        workID: String,
+        title: String,
+        venueAbbr: String,
+        domain: CCFDomain,
+        rank: CCFRank,
+        nextDeadline: Date?
+    ) {
+        guard let idx = researchWorks.firstIndex(where: { $0.id == workID }) else { return }
+        var updated = researchWorks[idx]
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanVenue = venueAbbr.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanTitle.isEmpty {
+            updated.title = cleanTitle
+        }
+        if !cleanVenue.isEmpty {
+            updated.currentVenueAbbr = cleanVenue
+        }
+        updated.domain = domain
+        updated.currentRank = rank
+        updated.nextDeadline = nextDeadline
+        if updated.events.count == 1 && updated.events[0].kind == .drafting && !cleanVenue.isEmpty {
+            updated.events[0].venueAbbr = cleanVenue
+            updated.events[0].rank = rank
+        }
+        researchWorks[idx] = updated
+        if let refreshed = (unfilteredActiveWorks + unfilteredArchivedWorks).first(where: { $0.workProject?.id == workID }) {
+            pinnedItem = refreshed
+        }
+        showToast("已更新《\(updated.title)》工作信息")
+        Task { await scheduleSystemNotifications() }
+    }
+
+    public func exportPortableBackupData() throws -> Data {
+        try WorkspaceBackupAndCollisionEngine.exportBackupJSON(
+            preferences: preferences,
+            researchWorks: researchWorks,
+            now: now
+        )
+    }
+
+    @discardableResult
+    public func importPortableBackupData(_ data: Data) throws -> (importedWorks: Int, importedWatches: Int) {
+        let merged = try WorkspaceBackupAndCollisionEngine.importBackupJSON(
+            data: data,
+            existingPreferences: preferences,
+            existingWorks: researchWorks
+        )
+        preferences = merged.mergedPreferences
+        researchWorks = merged.mergedWorks
+        recomputeAll()
+        showToast("✅ 已恢复 \(merged.importedWorkCount) 项科研工作与 \(merged.importedWatchCount) 项新关注")
+        Task { await scheduleSystemNotifications() }
+        return (merged.importedWorkCount, merged.importedWatchCount)
     }
 
     public func toggleRevisionCompleted(_ id: String) {
@@ -739,6 +899,7 @@ public final class CCFDataStore: ObservableObject {
         appendToWorkID: String? = nil,
         overrideEventDate: Date? = nil
     ) {
+        editingExistingWorkMetadataID = nil
         editingWorkIDForNewEvent = appendToWorkID
         prefilledEventDate = overrideEventDate
         if let workID = appendToWorkID,
@@ -857,6 +1018,7 @@ public final class CCFDataStore: ObservableObject {
     }
 
     public func stepCalendarMonth(_ delta: Int) {
+        calendarSlideDirection = delta >= 0 ? 1 : -1
         let nextYM = AcademicCalendarEngine.stepMonth(year: calendarYear, month: calendarMonth, delta: delta)
         calendarYear = nextYM.year
         calendarMonth = nextYM.month
@@ -876,9 +1038,75 @@ public final class CCFDataStore: ObservableObject {
 
     public func jumpCalendarToToday() {
         let today = CalendarDayKey(date: now)
+        if today.year != calendarYear || today.month != calendarMonth {
+            let targetIndex = today.year * 12 + today.month
+            let currentIndex = calendarYear * 12 + calendarMonth
+            calendarSlideDirection = targetIndex >= currentIndex ? 1 : -1
+        }
         calendarYear = today.year
         calendarMonth = today.month
         selectedCalendarDay = today
+    }
+
+    /// 键盘 ↑ / ↓ 快速遍历当前展开列表或当前月历议程，并实时驱动右侧悬浮详情卡
+    @discardableResult
+    public func moveKeyboardSelection(delta: Int, journalSubTab: Int = 0) -> TrackedDisplayItem? {
+        guard delta != 0 else { return inspectedItem }
+        if isShowingCalendarView {
+            let entries = currentCalendarSnapshot().monthEntries
+            let navigable = entries.compactMap { entry -> (entry: CalendarEventEntry, item: TrackedDisplayItem)? in
+                guard let resolved = resolveDisplayItem(byID: entry.linkedDisplayItemID) else { return nil }
+                return (entry, resolved)
+            }
+            guard !navigable.isEmpty else { return nil }
+            let currentID = inspectedItem?.id
+            let nextIndex: Int
+            if let curIdx = navigable.firstIndex(where: { $0.item.id == currentID && $0.entry.dayKey == selectedCalendarDay })
+                ?? navigable.firstIndex(where: { $0.item.id == currentID }) {
+                nextIndex = (curIdx + delta + navigable.count) % navigable.count
+            } else {
+                nextIndex = delta > 0 ? 0 : (navigable.count - 1)
+            }
+            let target = navigable[nextIndex]
+            selectedCalendarDay = target.entry.dayKey
+            pinnedItem = target.item
+            hoveredItem = target.item
+            return target.item
+        }
+
+        var visiblePool: [TrackedDisplayItem] = []
+        var seenIDs = Set<String>()
+        let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        for section in SidebarSection.allCases where expandedSections.contains(section) {
+            let rawItems: [TrackedDisplayItem]
+            switch section {
+            case .overview: rawItems = overviewItems
+            case .notifications: rawItems = notificationItems
+            case .conferences: rawItems = conferenceItems
+            case .journals: rawItems = (journalSubTab == 0) ? specialIssueItems : coreJournalItems
+            case .revisions: rawItems = showArchivedWorks ? (personalRevisionItems + archivedWorkItems) : personalRevisionItems
+            }
+            let capped = (showAllItemsInSections.contains(section) || isSearching)
+                ? rawItems
+                : Array(rawItems.prefix(50))
+            for item in capped where seenIDs.insert(item.id).inserted {
+                visiblePool.append(item)
+            }
+        }
+
+        guard !visiblePool.isEmpty else { return nil }
+        let currentID = inspectedItem?.id
+        let nextIndex: Int
+        if let curIdx = visiblePool.firstIndex(where: { $0.id == currentID }) {
+            nextIndex = (curIdx + delta + visiblePool.count) % visiblePool.count
+        } else {
+            nextIndex = delta > 0 ? 0 : (visiblePool.count - 1)
+        }
+        let chosen = visiblePool[nextIndex]
+        pinnedItem = chosen
+        hoveredItem = chosen
+        return chosen
     }
 
     public func jumpCalendarToNearestEntry() {
@@ -945,7 +1173,9 @@ public final class CCFDataStore: ObservableObject {
             enabledDomains: preferences.enabledDomains
         )
         self.snapshot = updated
-        self.lastSyncDate = Date()
+        let syncedAt = Date()
+        self.lastSyncDate = syncedAt
+        service.saveJSON(SyncStatusRecord(lastSyncDate: syncedAt), fileName: "sync_status.json")
         if !newDiffs.isEmpty && !isFirstCacheHydration {
             self.diffNotices.insert(contentsOf: newDiffs, at: 0)
             await NotificationScheduler.shared.postImmediateDiffNotices(newDiffs)
@@ -968,11 +1198,37 @@ public final class CCFDataStore: ObservableObject {
         )
     }
 
+    private func armUndoSnapshot(
+        previousWorks: [ResearchWorkProject],
+        previousPinnedWorkID: String?,
+        message: String
+    ) {
+        undoExpiryTask?.cancel()
+        deletedWorksUndoSnapshot = previousWorks
+        deletedPinnedWorkID = previousPinnedWorkID
+        canUndoDelete = true
+        toastMessage = message
+        undoExpiryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 6_500_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.canUndoDelete = false
+            self.deletedWorksUndoSnapshot = nil
+            self.deletedPinnedWorkID = nil
+            if self.toastMessage == message {
+                self.toastMessage = nil
+            }
+        }
+    }
+
     public func showToast(_ text: String) {
+        undoExpiryTask?.cancel()
+        canUndoDelete = false
+        deletedWorksUndoSnapshot = nil
+        deletedPinnedWorkID = nil
         toastMessage = text
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 2_800_000_000)
-            if toastMessage == text {
+            if toastMessage == text && !canUndoDelete {
                 toastMessage = nil
             }
         }

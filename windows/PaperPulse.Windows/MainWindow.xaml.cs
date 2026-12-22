@@ -1307,7 +1307,59 @@ namespace PaperPulse.Windows
                 return;
             }
 
-            // Escape hierarchy: AddRevision -> Settings -> DomainPopover -> SearchText -> PinnedItem -> Hide
+            // Ctrl + Z -> Instant Undo Snapshot restore when not typing inside a TextBox
+            if (e.Key == Key.Z &&
+                (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control &&
+                (Keyboard.Modifiers & ModifierKeys.Shift) == 0 &&
+                !(Keyboard.FocusedElement is TextBoxBase) &&
+                Store.CanUndoDelete)
+            {
+                e.Handled = true;
+                Store.UndoLastDelete();
+                RebuildVisuals();
+                return;
+            }
+
+            // Up / Down Arrow -> Step through visible list or calendar agenda items and live-update floating Detail Card
+            if ((e.Key == Key.Up || e.Key == Key.Down) &&
+                Store.IsExpanded &&
+                !Store.IsShowingAddRevision &&
+                !Store.IsShowingSettings &&
+                !QuickCommandParser.IsCommandInput(Store.SearchText))
+            {
+                e.Handled = true;
+                _hoveredChartYear = null;
+                Store.MoveKeyboardSelection(e.Key == Key.Down ? 1 : -1);
+                RebuildVisuals();
+                return;
+            }
+
+            // Enter -> Open inspected CFP / Website when focus is not inside a TextBox
+            if (e.Key == Key.Enter &&
+                !(Keyboard.FocusedElement is TextBoxBase) &&
+                Store.IsExpanded &&
+                !Store.IsShowingAddRevision &&
+                !Store.IsShowingSettings &&
+                Store.InspectedItem is { } activeItem)
+            {
+                var targetUrl = activeItem.CfpLink ?? activeItem.Link;
+                if (!string.IsNullOrWhiteSpace(targetUrl))
+                {
+                    e.Handled = true;
+                    try
+                    {
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = targetUrl,
+                            UseShellExecute = true
+                        });
+                    }
+                    catch { }
+                    return;
+                }
+            }
+
+            // Escape hierarchy: AddRevision -> Settings -> DomainPopover -> SearchText -> PinnedItem -> Calendar -> Hide
             if (e.Key == Key.Escape)
             {
                 e.Handled = true;
@@ -1315,6 +1367,7 @@ namespace PaperPulse.Windows
                 {
                     Store.IsShowingAddRevision = false;
                     Store.EditingWorkIdForNewEvent = null;
+                    Store.EditingExistingWorkMetadataId = null;
                     RebuildVisuals();
                 }
                 else if (Store.IsShowingSettings)
@@ -2091,21 +2144,54 @@ namespace PaperPulse.Windows
             };
             rootGrid.Children.Add(content);
 
-            // Floating Emerald Toast Pill Overlay
+            // Floating Emerald Toast Pill Overlay (supports interactive 1-click Undo on destructive actions)
             if (!string.IsNullOrWhiteSpace(Store.ToastMessage))
             {
-                var toast = new Border
+                UIElement toastChild;
+                if (Store.CanUndoDelete)
                 {
-                    CornerRadius = new CornerRadius(14),
-                    Background = GlassTheme.BlackAlpha(0.86),
-                    BorderBrush = GlassTheme.AlphaBrush(GlassTheme.EmeraldColor, 0.55),
-                    BorderThickness = new Thickness(1.0),
-                    Padding = new Thickness(12, 6, 12, 6),
-                    Margin = new Thickness(14, 0, 14, 46),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Bottom,
-                    IsHitTestVisible = false,
-                    Child = new TextBlock
+                    var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    row.Children.Add(new TextBlock
+                    {
+                        Text = $"↩ {Store.ToastMessage}",
+                        FontFamily = GlassTheme.UiFont,
+                        FontSize = 10.6,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = GlassTheme.TextPrimaryBrush,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        MaxWidth = 195,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+
+                    var undoBtn = new Border
+                    {
+                        CornerRadius = new CornerRadius(9),
+                        Background = GlassTheme.EmeraldBrush,
+                        Padding = new Thickness(7.5, 2.2, 7.5, 2.5),
+                        Margin = new Thickness(8, 0, 0, 0),
+                        Cursor = Cursors.Hand,
+                        Tag = "Interactive",
+                        Child = new TextBlock
+                        {
+                            Text = "撤销 Ctrl+Z",
+                            FontFamily = GlassTheme.UiFont,
+                            FontSize = 9.8,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = GlassTheme.DarkBadgeFgBrush
+                        }
+                    };
+                    undoBtn.MouseLeftButtonUp += (_, e) =>
+                    {
+                        e.Handled = true;
+                        Store.UndoLastDelete();
+                        RebuildVisuals();
+                    };
+                    row.Children.Add(undoBtn);
+                    toastChild = row;
+                }
+                else
+                {
+                    toastChild = new TextBlock
                     {
                         Text = Store.ToastMessage,
                         FontFamily = GlassTheme.UiFont,
@@ -2114,7 +2200,23 @@ namespace PaperPulse.Windows
                         Foreground = GlassTheme.EmeraldBrush,
                         TextWrapping = TextWrapping.Wrap,
                         TextAlignment = TextAlignment.Center
-                    }
+                    };
+                }
+
+                var toast = new Border
+                {
+                    CornerRadius = new CornerRadius(14),
+                    Background = GlassTheme.BlackAlpha(0.92),
+                    BorderBrush = GlassTheme.AlphaBrush(
+                        Store.CanUndoDelete ? GlassTheme.LockAmberColor : GlassTheme.EmeraldColor,
+                        0.55),
+                    BorderThickness = new Thickness(1.0),
+                    Padding = new Thickness(12, 6, 12, 6),
+                    Margin = new Thickness(14, 0, 14, 46),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    IsHitTestVisible = Store.CanUndoDelete,
+                    Child = toastChild
                 };
                 rootGrid.Children.Add(toast);
             }
@@ -2155,7 +2257,8 @@ namespace PaperPulse.Windows
                         RebuildVisuals();
                     },
                     () => _hoveredChartYear = null,
-                    RebuildVisuals);
+                    RebuildVisuals,
+                    animateTransitions: !_headlessMode && IsMotionEnabled);
                 dock.Children.Add(calBody);
                 return dock;
             }
@@ -3347,6 +3450,41 @@ namespace PaperPulse.Windows
                     Foreground = GlassTheme.TextMutedBrush,
                     Margin = new Thickness(8, 6, 4, 4)
                 });
+
+                if (section != SidebarSection.Revisions && Store.HasCustomFilterOrSearch)
+                {
+                    var resetPill = new Border
+                    {
+                        CornerRadius = new CornerRadius(9),
+                        Background = GlassTheme.AlphaBrush(GlassTheme.EmeraldColor, 0.14),
+                        Padding = new Thickness(8, 4, 8, 4),
+                        Margin = new Thickness(8, 2, 0, 4),
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        Cursor = Cursors.Hand,
+                        Tag = "Interactive",
+                        Child = new TextBlock
+                        {
+                            Text = "↺ 一键重置搜索与学科/等级筛选",
+                            FontFamily = GlassTheme.UiFont,
+                            FontSize = 9.8,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = GlassTheme.EmeraldBrush
+                        }
+                    };
+                    resetPill.MouseLeftButtonUp += (_, e) =>
+                    {
+                        e.Handled = true;
+                        Store.ResetAllFiltersAndSearch();
+                        if (_searchBox != null)
+                        {
+                            _suppressSearchEvent = true;
+                            _searchBox.Text = string.Empty;
+                            _suppressSearchEvent = false;
+                        }
+                        RebuildVisuals();
+                    };
+                    secBlock.Children.Add(resetPill);
+                }
                 return secBlock;
             }
 
@@ -3695,13 +3833,14 @@ namespace PaperPulse.Windows
 
             var syncBtn = new TextBlock
             {
-                Text = Store.IsSyncing ? "↻ 同步中..." : "↻ 同步数据",
+                Text = Store.IsSyncing ? "↻ 同步中..." : $"↻ {Store.SyncStatusLabel}",
                 FontFamily = GlassTheme.UiFont,
-                FontSize = 10.5,
+                FontSize = 10.3,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Store.IsSyncing ? GlassTheme.EmeraldBrush : GlassTheme.TextSecondaryBrush,
                 Cursor = Cursors.Hand,
                 Tag = "Interactive",
+                ToolTip = $"数据源状态：{Store.SyncStatusLabel}，点击立即同步最新 CCF 会议与特刊数据",
                 VerticalAlignment = VerticalAlignment.Center
             };
             syncBtn.MouseLeftButtonUp += async (_, e) =>
@@ -3953,7 +4092,14 @@ namespace PaperPulse.Windows
                 win.DrawLiveEcgFrame(0.56);
                 SaveElementSnapshot(canvasRoot, 700, 700, Path.Combine(outDir, "win_6_academic_calendar.png"));
 
-                Console.WriteLine($"PASS Rendered 6 Windows 2x Retina snapshots into {outDir}");
+                // 7. Settings Overlay Snapshot (Custom Frosted Emerald Pill Switches + Portable Workspace Backup)
+                store.CloseCalendarView();
+                store.PinnedItem = null;
+                store.IsShowingSettings = true;
+                win.RebuildVisuals();
+                SaveElementSnapshot(canvasRoot, 700, 700, Path.Combine(outDir, "win_7_settings_overlay.png"));
+
+                Console.WriteLine($"PASS Rendered 7 Windows 2x Retina snapshots into {outDir}");
                 return 0;
             }
             finally
