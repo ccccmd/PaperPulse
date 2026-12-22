@@ -678,7 +678,7 @@ public struct SettingsOverlayView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Label("偏好设置与通知配置", systemImage: "slider.horizontal.3")
                     .font(.system(size: 14, weight: .bold, design: .rounded))
@@ -698,7 +698,7 @@ public struct SettingsOverlayView: View {
             }
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 13) {
+                VStack(alignment: .leading, spacing: 9.5) {
                     edgeSnapAndAutoHideSection
                     pinModeSection
                     glassOpacitySection
@@ -766,7 +766,7 @@ public struct SettingsOverlayView: View {
 
             GlassPillSwitch(
                 title: "贴边时鼠标离开自动缩回边缘",
-                subtitle: "缩回为屏幕边缘细玻璃条，鼠标移至屏幕边缘即自动滑出",
+                subtitle: "缩回为侧边细玻璃条，移近屏幕边缘即滑出",
                 isOn: $store.preferences.autoHideWhenDocked
             )
             .onChange(of: store.preferences.autoHideWhenDocked) { _, enabled in
@@ -799,7 +799,7 @@ public struct SettingsOverlayView: View {
     }
 
     private var pinModeSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4.5) {
             Text("桌面窗口停靠模式")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(GlassTheme.textSecondary)
@@ -813,19 +813,20 @@ public struct SettingsOverlayView: View {
                     HStack {
                         Image(systemName: selected ? "largecircle.fill.circle" : "circle")
                             .foregroundStyle(selected ? GlassTheme.emerald : GlassTheme.textMuted)
-                        VStack(alignment: .leading, spacing: 1) {
+                        VStack(alignment: .leading, spacing: 0.5) {
                             Text(mode.title)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 11.6, weight: .semibold))
                                 .foregroundStyle(GlassTheme.textPrimary)
                             Text(mode.subtitle)
-                                .font(.system(size: 10))
+                                .font(.system(size: 9.8))
                                 .foregroundStyle(GlassTheme.textMuted)
                         }
                         Spacer()
                     }
-                    .padding(8)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5.5)
                     .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .fill(selected ? GlassTheme.emerald.opacity(0.12) : Color.white.opacity(0.05))
                     )
                 }
@@ -851,10 +852,10 @@ public struct SettingsOverlayView: View {
     }
 
     private var dynamicEffectsSection: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 6) {
             GlassPillSwitch(
                 title: "开启灵动脉搏与光学追光动效",
-                subtitle: "含实时心电脉冲、光标追随玻璃折射、数字翻牌与录用流光礼花（后台隐藏时自动 0 功耗休眠）",
+                subtitle: "实时心电脉冲、光标玻璃折射与录用礼花（隐藏时 0 功耗）",
                 isOn: $store.preferences.enableDynamicEffects
             )
 
@@ -910,8 +911,8 @@ public struct SettingsOverlayView: View {
 
     private var notificationToggleSection: some View {
         GlassPillSwitch(
-            title: "开启已关注与个人在研节点系统推送提醒",
-            subtitle: "按下方提前天数及截稿前 3 小时自动发送 macOS 本地通知",
+            title: "开启已关注与在研节点系统推送提醒",
+            subtitle: "按提前天数及截稿前 3 小时自动发送本地通知",
             isOn: $store.preferences.notifyAllWatchedAndRevisions
         )
         .onChange(of: store.preferences.notifyAllWatchedAndRevisions) { _, enabled in

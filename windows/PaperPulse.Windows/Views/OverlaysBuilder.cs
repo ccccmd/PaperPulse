@@ -554,10 +554,10 @@ namespace PaperPulse.Windows.Views
             Action onPreviewSprintIgnition,
             Action onRequestRebuild)
         {
-            var outer = new DockPanel { Margin = new Thickness(16) };
+            var outer = new DockPanel { Margin = new Thickness(15, 13, 15, 13) };
 
             // Header
-            var topBar = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 12) };
+            var topBar = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 9) };
             var closeBtn = new TextBlock
             {
                 Text = "✕",
@@ -587,7 +587,7 @@ namespace PaperPulse.Windows.Views
             outer.Children.Add(topBar);
 
             // Footer
-            var bottomBar = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 10, 0, 0) };
+            var bottomBar = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 8, 0, 0) };
             var quitTxt = new TextBlock
             {
                 Text = "退出应用",
@@ -650,7 +650,7 @@ namespace PaperPulse.Windows.Views
 
             var autoHideSwitch = GlassTheme.CreatePillSwitch(
                 "贴边时鼠标离开自动缩回边缘",
-                "缩回为屏幕边缘细玻璃条，鼠标移至屏幕边缘即自动滑出",
+                "缩回为侧边细玻璃条，移近屏幕边缘即滑出",
                 store.Preferences.AutoHideWhenDocked,
                 enabled =>
                 {
@@ -659,7 +659,7 @@ namespace PaperPulse.Windows.Views
                     store.SavePreferences();
                     onRequestRebuild();
                 });
-            autoHideSwitch.Margin = new Thickness(0, 0, 0, 12);
+            autoHideSwitch.Margin = new Thickness(0, 0, 0, 9);
             body.Children.Add(autoHideSwitch);
 
             // 2. Pin Mode
@@ -672,7 +672,7 @@ namespace PaperPulse.Windows.Views
                 {
                     Text = $"{(sel ? "◉" : "○")} {mode.Title()}",
                     FontFamily = GlassTheme.UiFont,
-                    FontSize = 11.8,
+                    FontSize = 11.4,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = sel ? GlassTheme.EmeraldBrush : GlassTheme.TextPrimaryBrush
                 });
@@ -680,16 +680,16 @@ namespace PaperPulse.Windows.Views
                 {
                     Text = mode.Subtitle(),
                     FontFamily = GlassTheme.UiFont,
-                    FontSize = 10,
+                    FontSize = 9.6,
                     Foreground = GlassTheme.TextMutedBrush,
-                    Margin = new Thickness(14, 1, 0, 0)
+                    Margin = new Thickness(14, 0.5, 0, 0)
                 });
                 var card = new Border
                 {
                     CornerRadius = new CornerRadius(9),
                     Background = sel ? GlassTheme.AlphaBrush(GlassTheme.EmeraldColor, 0.13) : GlassTheme.WhiteAlpha(0.05),
-                    Padding = new Thickness(8, 6.5, 8, 6.5),
-                    Margin = new Thickness(0, 0, 0, 5),
+                    Padding = new Thickness(8, 5, 8, 5),
+                    Margin = new Thickness(0, 0, 0, 4),
                     Cursor = Cursors.Hand,
                     Child = mStack
                 };
@@ -706,7 +706,7 @@ namespace PaperPulse.Windows.Views
             }
 
             // 3. Glass Opacity Slider
-            var opHeader = new DockPanel { Margin = new Thickness(0, 8, 0, 4) };
+            var opHeader = new DockPanel { Margin = new Thickness(0, 5, 0, 3) };
             var opValText = new TextBlock
             {
                 Text = $"{(int)(store.Preferences.GlassDarkness * 100)}%",
@@ -724,7 +724,7 @@ namespace PaperPulse.Windows.Views
                 Minimum = 0.18,
                 Maximum = 0.78,
                 Value = store.Preferences.GlassDarkness,
-                Margin = new Thickness(0, 0, 0, 12)
+                Margin = new Thickness(0, 0, 0, 9)
             };
             slider.ValueChanged += (_, e) =>
             {
@@ -738,7 +738,7 @@ namespace PaperPulse.Windows.Views
             // 3b. Dynamic Pulse, Specular Optics & Celebration Motion Toggle + Instant Preview
             var fxSwitch = GlassTheme.CreatePillSwitch(
                 "开启灵动脉搏与光学追光动效",
-                "含实时心电脉冲、光标追随玻璃折射、数字翻牌与录用流光礼花（后台隐藏时自动 0 功耗休眠）",
+                "实时心电脉冲、光标玻璃折射与录用礼花（隐藏时 0 功耗）",
                 store.Preferences.EnableDynamicEffects,
                 enabled =>
                 {
@@ -746,7 +746,7 @@ namespace PaperPulse.Windows.Views
                     store.SavePreferences();
                     onRequestRebuild();
                 });
-            fxSwitch.Margin = new Thickness(0, 0, 0, 7);
+            fxSwitch.Margin = new Thickness(0, 0, 0, 5);
             body.Children.Add(fxSwitch);
 
             if (store.Preferences.EnableDynamicEffects)
@@ -754,7 +754,7 @@ namespace PaperPulse.Windows.Views
                 var fxPreviewRow = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
-                    Margin = new Thickness(0, 0, 0, 11)
+                    Margin = new Thickness(0, 0, 0, 8)
                 };
                 var confettiBtn = CreateSelectChip("🎉 预览录用流光礼花", true, GlassTheme.RankAGoldColor, () =>
                 {
@@ -774,8 +774,8 @@ namespace PaperPulse.Windows.Views
 
             // 4. Neutral Notification Toggle & Lead Days (ZERO SE bias!)
             var notifySwitch = GlassTheme.CreatePillSwitch(
-                "开启已关注与个人在研节点系统托盘通知提醒",
-                "按下方提前天数及截稿前 3 小时自动推送 Windows 本地提醒",
+                "开启已关注与在研节点系统通知提醒",
+                "按提前天数及截稿前 3 小时自动推送本地提醒",
                 store.Preferences.NotifyAllWatchedAndRevisions,
                 enabled =>
                 {
@@ -783,11 +783,11 @@ namespace PaperPulse.Windows.Views
                     store.SavePreferences();
                     onRequestRebuild();
                 });
-            notifySwitch.Margin = new Thickness(0, 0, 0, 10);
+            notifySwitch.Margin = new Thickness(0, 0, 0, 8);
             body.Children.Add(notifySwitch);
 
             body.Children.Add(SectionLabel("系统通知提前提醒天数"));
-            var dayRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var dayRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 7) };
             foreach (var day in new[] { 30, 14, 7, 3, 1 })
             {
                 var on = store.Preferences.ReminderLeadDays.Contains(day);
@@ -814,14 +814,15 @@ namespace PaperPulse.Windows.Views
             actionRow.Children.Add(testBtn);
 
             var expBtn = CreateModeTab("📅 导出关注 .ics", false, onExportWatchlistIcs);
-            expBtn.Padding = new Thickness(10, 6, 10, 6);
+            expBtn.Padding = new Thickness(10, 5, 10, 5);
+            testBtn.Padding = new Thickness(10, 5, 10, 5);
             actionRow.Children.Add(expBtn);
-            actionRow.Margin = new Thickness(0, 0, 0, 12);
+            actionRow.Margin = new Thickness(0, 0, 0, 9);
             body.Children.Add(actionRow);
 
             // 5. Cross-Machine Portable Workspace Backup & Restore (Windows <-> macOS)
             body.Children.Add(SectionLabel("科研档案跨机备份与迁移 (Windows ↔ macOS)"));
-            var backupRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+            var backupRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 2) };
             var exportJsonBtn = CreateModeTab("💾 导出备份 (.json)", true, () =>
             {
                 try
@@ -843,7 +844,7 @@ namespace PaperPulse.Windows.Views
                     store.ShowToast($"导出备份失败：{ex.Message}");
                 }
             });
-            exportJsonBtn.Padding = new Thickness(10, 6, 10, 6);
+            exportJsonBtn.Padding = new Thickness(10, 5, 10, 5);
             exportJsonBtn.Margin = new Thickness(0, 0, 8, 0);
             backupRow.Children.Add(exportJsonBtn);
 
@@ -868,7 +869,7 @@ namespace PaperPulse.Windows.Views
                     }
                 }
             });
-            importJsonBtn.Padding = new Thickness(10, 6, 10, 6);
+            importJsonBtn.Padding = new Thickness(10, 5, 10, 5);
             backupRow.Children.Add(importJsonBtn);
             body.Children.Add(backupRow);
 
