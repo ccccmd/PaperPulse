@@ -54,6 +54,7 @@ namespace PaperPulse.Windows
         public bool FlipDetailToLeft { get; private set; }
         public bool IsEdgeTucked { get; private set; }
         public bool IsTemporarilyRaisedAboveWindows { get; private set; }
+        private bool _hasExplicitPlacement;
         private bool _tuckAnticipation;
         private EdgeDockSide _magneticSnapPreview = EdgeDockSide.None;
         private int _outsideHoverTicks;
@@ -145,8 +146,11 @@ namespace PaperPulse.Windows
                     RebuildVisuals);
 
                 _win32.Initialize(enableSystemTrayAndHotKey: !_headlessMode);
-                RestoreInitialWindowPlacement();
-                _win32.ApplyPinMode(Store.Preferences.WindowPinMode);
+                if (!_hasExplicitPlacement)
+                {
+                    RestoreInitialWindowPlacement();
+                }
+                _win32.ApplyPinMode(Store.Preferences.WindowPinMode, IsTemporarilyRaisedAboveWindows);
             };
 
             Loaded += (_, _) =>
@@ -695,6 +699,7 @@ namespace PaperPulse.Windows
 
         public void ReconcileWindowWithinConnectedScreens()
         {
+            _hasExplicitPlacement = true;
             var targetMon = ResolveCurrentIslandMonitor();
             var work = new Rect(targetMon.WorkArea.Left, targetMon.WorkArea.Top, targetMon.WorkArea.Width, targetMon.WorkArea.Height);
 
@@ -824,6 +829,7 @@ namespace PaperPulse.Windows
 
         public void SnapToScreenEdge(EdgeDockSide side, bool tuckImmediately, Rect? explicitWorkArea = null)
         {
+            _hasExplicitPlacement = true;
             var work = explicitWorkArea ?? QueryCurrentWorkArea();
             Store.Preferences.EdgeDockSide = side;
             Store.SavePreferences();
@@ -918,6 +924,7 @@ namespace PaperPulse.Windows
 
         public void SummonWindowToCursorScreen(MonitorBoundsSnapshot? explicitTarget = null, bool flashLocatorPulse = true)
         {
+            _hasExplicitPlacement = true;
             var prevMon = ResolveCurrentIslandMonitor();
             var targetMon = explicitTarget ?? ResolveCursorTargetMonitor();
             var wasVisible = IsVisible && !IsEdgeTucked;
@@ -933,6 +940,11 @@ namespace PaperPulse.Windows
                 IsEdgeTucked = false;
                 _tuckAnticipation = false;
                 _tuckHoverTicks = 0;
+            }
+
+            if (!IsVisible && !_headlessMode)
+            {
+                Show();
             }
 
             if (!clearlyOnTarget)
@@ -961,11 +973,6 @@ namespace PaperPulse.Windows
                 SaveWindowPlacement();
             }
 
-            if (!IsVisible)
-            {
-                Show();
-            }
-
             if (Store.Preferences.WindowPinMode == WindowPinMode.DesktopPinned)
             {
                 if (!IsTemporarilyRaisedAboveWindows) didRelocateOrRaise = true;
@@ -979,7 +986,10 @@ namespace PaperPulse.Windows
             }
 
             RebuildVisuals();
-            Activate();
+            if (!_headlessMode)
+            {
+                Activate();
+            }
 
             if (flashLocatorPulse && didRelocateOrRaise && !_headlessMode)
             {
