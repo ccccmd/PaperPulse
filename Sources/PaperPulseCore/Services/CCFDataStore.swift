@@ -157,6 +157,7 @@ public final class CCFDataStore: ObservableObject {
     private var undoExpiryTask: Task<Void, Never>?
     private var deletedWorksUndoSnapshot: [ResearchWorkProject]?
     private var deletedPinnedWorkID: String?
+    private var deletedActiveSprintSnapshot: ActiveSprintConfig?
 
     private struct SyncStatusRecord: Codable {
         var lastSyncDate: Date
@@ -265,6 +266,10 @@ public final class CCFDataStore: ObservableObject {
     /// 是否应当隐藏敏感个人投稿标题（手动开启组会隐私模式，或系统正处于镜像投屏状态）
     public var isPrivacyMaskActive: Bool {
         preferences.presentationPrivacyMode || isScreenMirrored
+    }
+
+    public func maskedWorkTitle(_ rawTitle: String) -> String {
+        isPrivacyMaskActive ? "在投稿件" : rawTitle
     }
 
     public func updateScreenMirroringState(_ mirrored: Bool) {
@@ -514,7 +519,9 @@ public final class CCFDataStore: ObservableObject {
     }
 
     public func toggleRankFilter(_ rank: CCFRank) {
-        if preferences.enabledRanks.contains(rank) {
+        if preferences.enabledRanks.count == 3 {
+            preferences.enabledRanks = [rank]
+        } else if preferences.enabledRanks.contains(rank) {
             if preferences.enabledRanks.count > 1 {
                 preferences.enabledRanks.remove(rank)
             }
@@ -652,9 +659,9 @@ public final class CCFDataStore: ObservableObject {
         }
         if initialKind == .accepted {
             triggerCelebrationBurst()
-            showToast("🎉 恭喜录用！已建立工作档案：\(title)")
+            showToast("🎉 恭喜录用！已建立工作档案：\(maskedWorkTitle(title))")
         } else {
-            showToast("✍️ 已建立工作档案：\(title)")
+            showToast("✍️ 已建立工作档案：\(maskedWorkTitle(title))")
         }
         Task { await scheduleSystemNotifications() }
         return work
@@ -706,7 +713,7 @@ public final class CCFDataStore: ObservableObject {
             triggerCelebrationBurst()
         }
         let toastMsg = kind == .accepted
-            ? "🎉 恭喜录用！已记入《\(updated.title)》历程"
+            ? "🎉 恭喜录用！已记入《\(maskedWorkTitle(updated.title))》历程"
             : "已记录新进展：\(venueAbbr) · \(kind.label)"
         showToast(toastMsg)
         Task { await scheduleSystemNotifications() }
@@ -745,8 +752,9 @@ public final class CCFDataStore: ObservableObject {
         guard let idx = researchWorks.firstIndex(where: { $0.id == workID }) else { return }
         researchWorks[idx].isArchived.toggle()
         let nowArchived = researchWorks[idx].isArchived
+        let workTitle = researchWorks[idx].title
         if nowArchived {
-            if activeSprint?.targetWatchKey == "work:\(workID)" {
+            if activeSprint?.targetWatchKey == "work:\(workID)" || activeSprint?.targetItemID == "work-\(workID)" {
                 activeSprint = nil
             }
             if !showArchivedWorks && pinnedItem?.workProject?.id == workID {
@@ -755,6 +763,7 @@ public final class CCFDataStore: ObservableObject {
         } else if let restored = unfilteredActiveWorks.first(where: { $0.workProject?.id == workID }) {
             pinnedItem = restored
         }
+        showToast(nowArchived ? "已归档《\(maskedWorkTitle(workTitle))》" : "已恢复《\(maskedWorkTitle(workTitle))》至在研列表")
         Task { await scheduleSystemNotifications() }
     }
 
@@ -762,17 +771,20 @@ public final class CCFDataStore: ObservableObject {
         guard let target = researchWorks.first(where: { $0.id == workID }) else { return }
         let prevWorks = researchWorks
         let prevPinnedWorkID = pinnedItem?.workProject?.id
-        researchWorks.removeAll { $0.id == workID }
-        if activeSprint?.targetWatchKey == "work:\(workID)" {
+        var clearedSprintSnapshot: ActiveSprintConfig?
+        if activeSprint?.targetWatchKey == "work:\(workID)" || activeSprint?.targetItemID == "work-\(workID)" {
+            clearedSprintSnapshot = activeSprint
             activeSprint = nil
         }
+        researchWorks.removeAll { $0.id == workID }
         if pinnedItem?.workProject?.id == workID {
             pinnedItem = nil
         }
         armUndoSnapshot(
             previousWorks: prevWorks,
             previousPinnedWorkID: prevPinnedWorkID,
-            message: "已删除《\(target.title)》"
+            previousActiveSprint: clearedSprintSnapshot,
+            message: "已删除《\(maskedWorkTitle(target.title))》"
         )
         Task { await scheduleSystemNotifications() }
     }
@@ -781,12 +793,17 @@ public final class CCFDataStore: ObservableObject {
     public func undoLastDelete() -> Bool {
         guard canUndoDelete, let snapshotWorks = deletedWorksUndoSnapshot else { return false }
         let restorePinID = deletedPinnedWorkID
+        let restoreSprint = deletedActiveSprintSnapshot
         undoExpiryTask?.cancel()
         canUndoDelete = false
         deletedWorksUndoSnapshot = nil
         deletedPinnedWorkID = nil
+        deletedActiveSprintSnapshot = nil
 
         researchWorks = snapshotWorks
+        if activeSprint == nil, let restoreSprint {
+            activeSprint = restoreSprint
+        }
         if let pinID = restorePinID,
            let restored = (unfilteredActiveWorks + unfilteredArchivedWorks).first(where: { $0.workProject?.id == pinID }) {
             pinnedItem = restored
@@ -840,7 +857,7 @@ public final class CCFDataStore: ObservableObject {
         if let refreshed = (unfilteredActiveWorks + unfilteredArchivedWorks).first(where: { $0.workProject?.id == workID }) {
             pinnedItem = refreshed
         }
-        showToast("已更新《\(updated.title)》工作信息")
+        showToast("已更新《\(maskedWorkTitle(updated.title))》工作信息")
         Task { await scheduleSystemNotifications() }
     }
 
@@ -1077,6 +1094,7 @@ public final class CCFDataStore: ObservableObject {
         var visiblePool: [TrackedDisplayItem] = []
         var seenIDs = Set<String>()
         let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !QuickCommandParser.isCommandInput(searchText)
 
         for section in SidebarSection.allCases where expandedSections.contains(section) {
             let rawItems: [TrackedDisplayItem]
@@ -1201,11 +1219,13 @@ public final class CCFDataStore: ObservableObject {
     private func armUndoSnapshot(
         previousWorks: [ResearchWorkProject],
         previousPinnedWorkID: String?,
+        previousActiveSprint: ActiveSprintConfig? = nil,
         message: String
     ) {
         undoExpiryTask?.cancel()
         deletedWorksUndoSnapshot = previousWorks
         deletedPinnedWorkID = previousPinnedWorkID
+        deletedActiveSprintSnapshot = previousActiveSprint
         canUndoDelete = true
         toastMessage = message
         undoExpiryTask = Task { @MainActor [weak self] in
@@ -1214,6 +1234,7 @@ public final class CCFDataStore: ObservableObject {
             self.canUndoDelete = false
             self.deletedWorksUndoSnapshot = nil
             self.deletedPinnedWorkID = nil
+            self.deletedActiveSprintSnapshot = nil
             if self.toastMessage == message {
                 self.toastMessage = nil
             }
@@ -1225,6 +1246,7 @@ public final class CCFDataStore: ObservableObject {
         canUndoDelete = false
         deletedWorksUndoSnapshot = nil
         deletedPinnedWorkID = nil
+        deletedActiveSprintSnapshot = nil
         toastMessage = text
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 2_800_000_000)

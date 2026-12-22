@@ -37,6 +37,21 @@ namespace PaperPulse.Core.Services
 
         [JsonIgnore]
         public int CompletedCount => Checklist.Count(c => c.IsDone);
+
+        public ActiveSprintConfig Clone() => new ActiveSprintConfig
+        {
+            TargetWatchKey = TargetWatchKey,
+            TargetItemId = TargetItemId,
+            TargetDisplayTitle = TargetDisplayTitle,
+            LinkedPdfPath = LinkedPdfPath,
+            PageLimit = PageLimit,
+            Checklist = Checklist.Select(c => new SprintChecklistItem
+            {
+                Id = c.Id,
+                Title = c.Title,
+                IsDone = c.IsDone
+            }).ToList()
+        };
     }
 
     public sealed class LocalPdfPageStatus
@@ -142,7 +157,9 @@ namespace PaperPulse.Core.Services
             DateTimeOffset anchorDate;
             string anchorDesc;
 
-            if (decisionStageDate != null)
+            if (decisionStageDate != null &&
+                (source.Category == TrackedCategory.NotificationAndRebuttal ||
+                 decisionStageDate.Value > (source.TargetDate ?? DateTimeOffset.MinValue)))
             {
                 anchorDate = decisionStageDate.Value;
                 anchorDesc = $"{source.Abbr} {anchorDate.ToLocalTime():MM/dd} 放榜后接力";
@@ -368,7 +385,9 @@ namespace PaperPulse.Core.Services
                 }
             }
 
-            var finalDate = parsedDate ?? now.AddDays(30);
+            var defaultDays = eventKind.DefaultFollowUpDays();
+            var finalDate = parsedDate
+                ?? (TryParseRelativeOffset($"{defaultDays}d", now, out var defaultRel) ? defaultRel : now.AddDays(defaultDays));
             return new ParsedQuickCommand
             {
                 VenueAbbr = finalAbbr,

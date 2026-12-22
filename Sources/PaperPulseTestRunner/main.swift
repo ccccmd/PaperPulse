@@ -820,6 +820,215 @@ struct PaperPulseTestRunner {
         check(!isoStore.hasCustomFilterOrSearch && isoStore.preferences.enabledDomains.count == 10 && isoStore.preferences.enabledRanks.count == 3,
               "resetAllFiltersAndSearch restores empty search, all 10 CCF domains, and all 3 CCF tiers in 1 click")
 
+        // 17. V2.5 Adversarial Audit Regression Tests: Strict Calendar Date Bounds, QuickCommand Stage Defaults, Relay SI/Journal Dedup, Sanitized Backup Import, Rank Solo-Focus, Privacy Shield Toasts & Sprint Undo Restore
+        check(DeadlineTimeEngine.parseDeadlineDate("2027-02-29", timezone: "AoE") == nil &&
+              DeadlineTimeEngine.parseDeadlineDate("2027-04-31 23:59:59", timezone: "UTC") == nil &&
+              DeadlineTimeEngine.parseDeadlineDate("2028-02-29", timezone: "UTC") != nil,
+              "DeadlineTimeEngine rejects non-existent calendar dates (2027-02-29, 2027-04-31) without silent rollover while accepting leap-year 2028-02-29")
+
+        if let singleDigitDate = DeadlineTimeEngine.parseDeadlineDate("2027-5-1", timezone: "UTC+8"),
+           let bjTZ = TimeZone(secondsFromGMT: 8 * 3600) {
+            let fmt = DeadlineTimeEngine.formatLocalDeadline(singleDigitDate, localTimeZone: bjTZ)
+            check(fmt == "2027-05-01 23:59", "Single-digit month/day date-only string '2027-5-1' parses cleanly to 2027-05-01 23:59 (got \(fmt))")
+        } else {
+            check(false, "Single-digit month/day date-only string '2027-5-1' parsed non-nil")
+        }
+
+        let cmdR1Default = QuickCommandParser.parse("+ tpami r1", venueCatalog: catalog, now: now)
+        let cmdR2Default = QuickCommandParser.parse("+ tpami r2", venueCatalog: catalog, now: now)
+        let cmdSingleDigitAbs = QuickCommandParser.parse("+ tpami r1 2027-5-1", venueCatalog: catalog, now: now)
+        if let d1 = cmdR1Default?.deadline, let d2 = cmdR2Default?.deadline {
+            let r1Days = Int(round(d1.timeIntervalSince(now) / 86400.0))
+            let r2Days = Int(round(d2.timeIntervalSince(now) / 86400.0))
+            check((44...46).contains(r1Days) && (20...22).contains(r2Days) && cmdSingleDigitAbs?.note.isEmpty == true,
+                  "QuickCommandParser uses stage-aware follow-up defaults (R1 ~45d, R2 ~21d) and parses '2027-5-1' as deadline rather than note")
+        } else {
+            check(false, "QuickCommandParser stage-aware default commands parsed")
+        }
+
+        if let cvprNotif = aiResolved.notifications.first {
+            let tpamiSI = TrackedDisplayItem(
+                id: "si-tpami-1",
+                watchKey: "si:tpami-1",
+                category: .specialIssueAndJF,
+                abbr: "TPAMI",
+                fullName: "TPAMI Special Issue on Multimodal Reasoning",
+                yearLabel: nil,
+                domain: .AI,
+                rank: .A,
+                coreRank: nil,
+                thcplRank: nil,
+                milestoneKind: .specialIssue,
+                roundComment: nil,
+                targetDate: DeadlineTimeEngine.parseDeadlineDate("2027-03-25 23:59:59", timezone: "AoE"),
+                rawTimezone: "AoE",
+                place: nil,
+                dateRangeText: nil,
+                link: "https://computer.org",
+                cfpLink: nil,
+                publisher: "IEEE",
+                journalFirstNote: nil,
+                cycleNote: nil,
+                isExtended: false,
+                stages: [],
+                acceptanceHistory: [],
+                openSpecialIssues: [],
+                revisionTask: nil
+            )
+            let tpamiRolling = TrackedDisplayItem(
+                id: "j-tpami",
+                watchKey: "journal:TPAMI",
+                category: .coreJournal,
+                abbr: "TPAMI",
+                fullName: "TPAMI",
+                yearLabel: nil,
+                domain: .AI,
+                rank: .A,
+                coreRank: nil,
+                thcplRank: nil,
+                milestoneKind: .rollingJournal,
+                roundComment: nil,
+                targetDate: nil,
+                rawTimezone: nil,
+                place: nil,
+                dateRangeText: nil,
+                link: "https://computer.org",
+                cfpLink: nil,
+                publisher: "IEEE",
+                journalFirstNote: nil,
+                cycleNote: nil,
+                isExtended: false,
+                stages: [],
+                acceptanceHistory: [],
+                openSpecialIssues: [],
+                revisionTask: nil
+            )
+            let ijcvRolling = TrackedDisplayItem(
+                id: "j-ijcv",
+                watchKey: "journal:IJCV",
+                category: .coreJournal,
+                abbr: "IJCV",
+                fullName: "IJCV",
+                yearLabel: nil,
+                domain: .AI,
+                rank: .A,
+                coreRank: nil,
+                thcplRank: nil,
+                milestoneKind: .rollingJournal,
+                roundComment: nil,
+                targetDate: nil,
+                rawTimezone: nil,
+                place: nil,
+                dateRangeText: nil,
+                link: "https://springer.com",
+                cfpLink: nil,
+                publisher: "Springer",
+                journalFirstNote: nil,
+                cycleNote: nil,
+                isExtended: false,
+                stages: [],
+                acceptanceHistory: [],
+                openSpecialIssues: [],
+                revisionTask: nil
+            )
+            let dedupRelay = ResubmissionRelayEngine.recommendRelayTargets(
+                for: cvprNotif,
+                conferencePool: [],
+                specialIssuePool: [tpamiSI],
+                journalPool: [tpamiRolling, ijcvRolling]
+            )
+            let tpamiCount = dedupRelay.relays.filter { $0.abbr == "TPAMI" }.count
+            let hasIJCV = dedupRelay.relays.contains { $0.abbr == "IJCV" }
+            check(tpamiCount == 1 && hasIJCV,
+                  "ResubmissionRelayEngine deduplicates rolling journal against open Special Issue of same venue (TPAMI x1 + fallback IJCV)")
+        }
+
+        // Malformed backup JSON sanitization (blank work ID, duplicate event IDs, out-of-range/duplicate reminderLeadDays)
+        let dirtyBackupJSON = """
+        {
+          "schemaVersion": 1,
+          "exportedAtISO": "2026-12-22T12:00:00Z",
+          "platform": "Windows",
+          "watchedVenueKeys": ["", "conf:AI:NeurIPS"],
+          "enabledDomains": ["ai"],
+          "enabledRanks": ["a"],
+          "reminderLeadDays": [-3, 0, 7, 7, 14, 999],
+          "researchWorks": [
+            {
+              "id": "   ",
+              "title": "Imported Dirty Work",
+              "currentVenueAbbr": "NeurIPS",
+              "domain": "AI",
+              "currentRank": "A",
+              "createdAtISO": "2026-12-01T00:00:00Z",
+              "isArchived": false,
+              "events": [
+                { "id": "dup-ev", "kind": "Submitted", "timestampISO": "2026-12-01T00:00:00Z", "venueAbbr": "NeurIPS", "rank": "A", "note": "e1" },
+                { "id": "dup-ev", "kind": "MajorRevision", "timestampISO": "2026-12-10T00:00:00Z", "venueAbbr": "NeurIPS", "rank": "A", "note": "e2" }
+              ]
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+        if let sanitized = try? WorkspaceBackupAndCollisionEngine.importBackupJSON(
+            data: dirtyBackupJSON,
+            existingPreferences: UserPreferences(),
+            existingWorks: []
+        ) {
+            let evIDs = Set(sanitized.mergedWorks.first?.events.map(\.id) ?? [])
+            check(sanitized.mergedPreferences.reminderLeadDays == [14, 7] &&
+                  sanitized.mergedWorks.count == 1 &&
+                  !(sanitized.mergedWorks[0].id.trimmingCharacters(in: .whitespaces).isEmpty) &&
+                  evIDs.count == 2,
+                  "WorkspaceBackupAndCollisionEngine sanitizes blank work IDs, duplicate event IDs, and out-of-range reminderLeadDays")
+        } else {
+            check(false, "WorkspaceBackupAndCollisionEngine imported dirty backup JSON safely")
+        }
+
+        // toggleRankFilter solo-focus parity + Privacy Shield toast masking + ActiveSprint undo restoration
+        isoStore.selectAllRanks()
+        isoStore.toggleRankFilter(.A)
+        check(isoStore.preferences.enabledRanks == [.A],
+              "toggleRankFilter(.A) from all 3 tiers solo-focuses CCF-A identically to Windows ToggleRankFilter")
+        isoStore.selectAllRanks()
+
+        isoStore.preferences.presentationPrivacyMode = true
+        let secretTitle = "Confidential Zero-Day Kernel Exploit Manuscript"
+        let secretWork = isoStore.createResearchWork(
+            title: secretTitle,
+            venueAbbr: "CCS",
+            domain: .SC,
+            rank: .A,
+            initialKind: .submitted,
+            nextDeadline: colNow.addingTimeInterval(15 * 86400)
+        )
+        let createToastMasked = !(isoStore.toastMessage?.contains(secretTitle) ?? true) && (isoStore.toastMessage?.contains("在投稿件") ?? false)
+        isoStore.appendJourneyEvent(toWorkID: secretWork.id, kind: .accepted, venueAbbr: "CCS", rank: .A)
+        let acceptToastMasked = !(isoStore.toastMessage?.contains(secretTitle) ?? true) && (isoStore.toastMessage?.contains("在投稿件") ?? false)
+        isoStore.toggleWorkArchived(secretWork.id)
+        let archiveToastMasked = !(isoStore.toastMessage?.contains(secretTitle) ?? true) && (isoStore.toastMessage?.contains("在投稿件") ?? false)
+        isoStore.toggleWorkArchived(secretWork.id) // unarchive back to active
+
+        if let secretItem = isoStore.personalRevisionItems.first(where: { $0.workProject?.id == secretWork.id }),
+           let firstChecklistID = SprintChecklistItem.defaultConferenceChecklist.first?.id {
+            isoStore.toggleActiveSprint(for: secretItem)
+            isoStore.toggleSprintChecklistItem(firstChecklistID)
+            check(isoStore.activeSprint?.completedCount == 1, "ActiveSprint armed with 1 completed checklist item on personal work")
+
+            isoStore.deleteResearchWork(secretWork.id)
+            let deleteToastMasked = !(isoStore.toastMessage?.contains(secretTitle) ?? true) && (isoStore.toastMessage?.contains("在投稿件") ?? false)
+            check(createToastMasked && acceptToastMasked && archiveToastMasked && deleteToastMasked,
+                  "Privacy Shield masks sensitive manuscript titles across create, accept, archive, and delete Toast banners")
+            check(isoStore.activeSprint == nil, "Deleting sprinting personal work clears activeSprint")
+
+            let restoredWithSprint = isoStore.undoLastDelete()
+            check(restoredWithSprint && isoStore.activeSprint?.completedCount == 1 && isoStore.activeSprintItem?.workProject?.id == secretWork.id,
+                  "undoLastDelete() losslessly restores ActiveSprint configuration & checklist progress alongside deleted work")
+        } else {
+            check(false, "Resolved personal work display item for sprint & privacy toast test")
+        }
+        isoStore.preferences.presentationPrivacyMode = false
+
         print("=== Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 {
             exit(1)

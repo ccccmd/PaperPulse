@@ -102,6 +102,10 @@ namespace PaperPulse.Core.Services
                 }
             }
 
+            if (string.Equals(cleaned, TimeZoneInfo.Local.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                return TimeZoneInfo.Local;
+            }
             if (TryFindSystemTimeZone(cleaned, out var found))
             {
                 return found!;
@@ -135,15 +139,17 @@ namespace PaperPulse.Core.Services
             }
 
             var tz = ParseTimeZone(timezone);
-            var normalized = text.Length == 10 ? $"{text} 23:59:59" : text;
-            var parts = normalized.Split(new[] { ' ', 'T' }, StringSplitOptions.RemoveEmptyEntries);
+            var normalized = (!text.Contains(' ') && !text.Contains('T') && !text.Contains('t'))
+                ? $"{text} 23:59:59"
+                : text;
+            var parts = normalized.Split(new[] { ' ', 'T', 't' }, StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length < 2) return null;
 
             var dParts = parts[0].Split('-');
             var tParts = parts[1].Split(':');
             if (dParts.Length != 3 || tParts.Length < 2) return null;
 
-            if (!int.TryParse(dParts[0], out var year) ||
+            if (!int.TryParse(dParts[0], out var year) || year < 1970 || year > 2100 ||
                 !int.TryParse(dParts[1], out var month) || month < 1 || month > 12 ||
                 !int.TryParse(dParts[2], out var day) || day < 1 || day > 31 ||
                 !int.TryParse(tParts[0], out var hour) || hour < 0 || hour > 23 ||

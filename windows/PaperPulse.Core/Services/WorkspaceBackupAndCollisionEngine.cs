@@ -276,25 +276,38 @@ namespace PaperPulse.Core.Services
                 .ToHashSet();
             if (parsedRanks.Count > 0) preferences.EnabledRanks = parsedRanks;
 
-            if (archive.ReminderLeadDays.Count > 0)
+            var sanitizedLeadDays = archive.ReminderLeadDays
+                .Where(d => d >= 1 && d <= 365)
+                .Distinct()
+                .OrderByDescending(d => d)
+                .ToList();
+            if (sanitizedLeadDays.Count > 0)
             {
-                preferences.ReminderLeadDays = archive.ReminderLeadDays.OrderByDescending(d => d).ToList();
+                preferences.ReminderLeadDays = sanitizedLeadDays;
             }
 
-            var byId = researchWorks.ToDictionary(w => w.Id, w => w, StringComparer.Ordinal);
-            var orderedIds = researchWorks.Select(w => w.Id).ToList();
+            var byId = new Dictionary<string, ResearchWorkProject>(StringComparer.Ordinal);
+            var orderedIds = new List<string>();
+            foreach (var w in researchWorks)
+            {
+                if (!byId.ContainsKey(w.Id)) orderedIds.Add(w.Id);
+                byId[w.Id] = w;
+            }
             var importedCount = 0;
 
             foreach (var dto in archive.ResearchWorks)
             {
+                var trimmedWorkId = (dto.Id ?? string.Empty).Trim();
+                var safeWorkId = string.IsNullOrEmpty(trimmedWorkId) ? Guid.NewGuid().ToString("N") : trimmedWorkId;
                 var dom = Enum.TryParse<CCFDomain>(dto.Domain, ignoreCase: true, out var pDom) ? pDom : CCFDomain.MX;
                 var rk = Enum.TryParse<CCFRank>(dto.CurrentRank, ignoreCase: true, out var pRk) ? pRk : CCFRank.A;
                 var created = ParseIso8601(dto.CreatedAtIso) ?? DateTimeOffset.Now;
                 var nextDdl = ParseIso8601(dto.NextDeadlineIso);
+                var seenEventIds = new HashSet<string>(StringComparer.Ordinal);
 
                 var reconstructed = new ResearchWorkProject
                 {
-                    Id = string.IsNullOrWhiteSpace(dto.Id) ? Guid.NewGuid().ToString("N") : dto.Id,
+                    Id = safeWorkId,
                     Title = dto.Title,
                     CurrentVenueAbbr = dto.CurrentVenueAbbr,
                     Domain = dom,
@@ -302,16 +315,30 @@ namespace PaperPulse.Core.Services
                     NextDeadline = nextDdl,
                     CreatedAt = created,
                     IsArchived = dto.IsArchived,
-                    Events = dto.Events.Select(ev => new SubmissionJourneyEvent
+                    Events = dto.Events.Select(ev =>
                     {
-                        Id = string.IsNullOrWhiteSpace(ev.Id) ? Guid.NewGuid().ToString("N") : ev.Id,
-                        Kind = ParseEventKindCaseInsensitive(ev.Kind),
-                        Timestamp = ParseIso8601(ev.TimestampIso) ?? created,
-                        VenueAbbr = ev.VenueAbbr,
-                        Rank = Enum.TryParse<CCFRank>(ev.Rank, ignoreCase: true, out var evRk) ? evRk : rk,
-                        ManuscriptId = ev.ManuscriptId,
-                        ReviewScores = ev.ReviewScores,
-                        Note = ev.Note
+                        var trimmedEvId = (ev.Id ?? string.Empty).Trim();
+                        string safeEvId;
+                        if (string.IsNullOrEmpty(trimmedEvId) || !seenEventIds.Add(trimmedEvId))
+                        {
+                            safeEvId = Guid.NewGuid().ToString("N");
+                            seenEventIds.Add(safeEvId);
+                        }
+                        else
+                        {
+                            safeEvId = trimmedEvId;
+                        }
+                        return new SubmissionJourneyEvent
+                        {
+                            Id = safeEvId,
+                            Kind = ParseEventKindCaseInsensitive(ev.Kind),
+                            Timestamp = ParseIso8601(ev.TimestampIso) ?? created,
+                            VenueAbbr = ev.VenueAbbr,
+                            Rank = Enum.TryParse<CCFRank>(ev.Rank, ignoreCase: true, out var evRk) ? evRk : rk,
+                            ManuscriptId = ev.ManuscriptId,
+                            ReviewScores = ev.ReviewScores,
+                            Note = ev.Note
+                        };
                     }).ToList()
                 };
 

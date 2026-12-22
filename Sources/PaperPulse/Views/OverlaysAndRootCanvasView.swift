@@ -288,7 +288,7 @@ public struct AddRevisionOverlayView: View {
                             Image(systemName: selected ? "largecircle.fill.circle" : "circle")
                                 .font(.system(size: 11))
                                 .foregroundStyle(selected ? GlassTheme.emerald : GlassTheme.textMuted)
-                            Text(work.title)
+                            Text(store.isPrivacyMaskActive ? "🔒 \(store.maskedWorkTitle(work.title))" : work.title)
                                 .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
                                 .lineLimit(1)
                                 .foregroundStyle(GlassTheme.textPrimary)

@@ -125,7 +125,8 @@ public enum ResubmissionRelayEngine {
         let decisionStageDate = source.stages.first(where: { $0.kind == .decisionNotification })?.date
         let anchorDate: Date
         let anchorDesc: String
-        if let dec = decisionStageDate {
+        if let dec = decisionStageDate,
+           (source.category == .notificationAndRebuttal || dec > (source.targetDate ?? .distantPast)) {
             anchorDate = dec
             let f = DateFormatter()
             f.dateFormat = "MM/dd"
@@ -180,12 +181,16 @@ public enum ResubmissionRelayEngine {
 
         var topRelays = Array(candidates.prefix(2))
 
-        // Always append 1 top rolling CCF-A/B journal in the same domain as instant zero-wait fallback
+        // Always append 1 top rolling CCF-A/B journal in the same domain as instant zero-wait fallback (deduplicating against open SIs already in topRelays)
         if let topJournal = journalPool
-            .filter({ $0.domain == source.domain && $0.rank <= .B })
+            .filter({ j in
+                j.domain == source.domain &&
+                j.rank <= .B &&
+                !topRelays.contains(where: { $0.abbr.caseInsensitiveCompare(j.abbr) == .orderedSame })
+            })
             .sorted(by: { a, b in
                 if a.rank != b.rank { return a.rank < b.rank }
-                return a.abbr < b.abbr
+                return a.abbr.localizedCaseInsensitiveCompare(b.abbr) == .orderedAscending
             })
             .first {
             topRelays.append(RelayRecommendation(
@@ -330,7 +335,11 @@ public enum QuickCommandParser {
             }
         }
 
-        let finalDate = parsedDate ?? Calendar.current.date(byAdding: .day, value: 30, to: now) ?? now.addingTimeInterval(30 * 86400)
+        let defaultDays = eventKind.defaultFollowUpDays
+        let finalDate = parsedDate
+            ?? parseRelativeOffset("\(defaultDays)d", from: now)
+            ?? Calendar.current.date(byAdding: .day, value: defaultDays, to: now)
+            ?? now.addingTimeInterval(Double(defaultDays) * 86400)
         return ParsedQuickCommand(
             venueAbbr: finalAbbr,
             domain: finalDomain,

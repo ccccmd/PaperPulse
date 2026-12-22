@@ -270,24 +270,41 @@ public enum WorkspaceBackupAndCollisionEngine {
         if !parsedRanks.isEmpty {
             prefs.enabledRanks = parsedRanks
         }
-        if !archive.reminderLeadDays.isEmpty {
-            prefs.reminderLeadDays = archive.reminderLeadDays.sorted(by: >)
+        let sanitizedLeadDays = Set(archive.reminderLeadDays.filter { (1...365).contains($0) }).sorted(by: >)
+        if !sanitizedLeadDays.isEmpty {
+            prefs.reminderLeadDays = sanitizedLeadDays
         }
 
-        var worksByID: [String: ResearchWorkProject] = Dictionary(
-            uniqueKeysWithValues: existingWorks.map { ($0.id, $0) }
-        )
-        var orderedIDs: [String] = existingWorks.map(\.id)
+        var worksByID: [String: ResearchWorkProject] = [:]
+        var orderedIDs: [String] = []
+        for w in existingWorks {
+            if worksByID[w.id] == nil {
+                orderedIDs.append(w.id)
+            }
+            worksByID[w.id] = w
+        }
         var importedCount = 0
 
         for dto in archive.researchWorks {
+            let trimmedWorkID = dto.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            let safeWorkID = trimmedWorkID.isEmpty ? UUID().uuidString : trimmedWorkID
             let dom = CCFDomain(rawValue: dto.domain.uppercased()) ?? .MX
             let rank = CCFRank(rawValue: dto.currentRank.uppercased()) ?? .A
             let created = parseISO8601(dto.createdAtISO) ?? Date()
             let nextDDL = parseISO8601(dto.nextDeadlineISO)
+            var seenEventIDs = Set<String>()
             let events: [SubmissionJourneyEvent] = dto.events.map { ev in
-                SubmissionJourneyEvent(
-                    id: ev.id,
+                let trimmedEvID = ev.id.trimmingCharacters(in: .whitespacesAndNewlines)
+                let safeEvID: String
+                if trimmedEvID.isEmpty || !seenEventIDs.insert(trimmedEvID).inserted {
+                    let freshID = UUID().uuidString
+                    seenEventIDs.insert(freshID)
+                    safeEvID = freshID
+                } else {
+                    safeEvID = trimmedEvID
+                }
+                return SubmissionJourneyEvent(
+                    id: safeEvID,
                     kind: parseEventKindCaseInsensitive(ev.kind),
                     timestamp: parseISO8601(ev.timestampISO) ?? created,
                     venueAbbr: ev.venueAbbr,
@@ -299,7 +316,7 @@ public enum WorkspaceBackupAndCollisionEngine {
             }
 
             let reconstructed = ResearchWorkProject(
-                id: dto.id,
+                id: safeWorkID,
                 title: dto.title,
                 currentVenueAbbr: dto.currentVenueAbbr,
                 domain: dom,
@@ -310,10 +327,10 @@ public enum WorkspaceBackupAndCollisionEngine {
                 events: events
             )
 
-            if worksByID[dto.id] == nil {
-                orderedIDs.insert(dto.id, at: 0)
+            if worksByID[safeWorkID] == nil {
+                orderedIDs.insert(safeWorkID, at: 0)
             }
-            worksByID[dto.id] = reconstructed
+            worksByID[safeWorkID] = reconstructed
             importedCount += 1
         }
 

@@ -925,9 +925,7 @@ public struct FloatingDetailCardView: View {
 
                     Button {
                         HapticEngine.alignmentClick()
-                        let wasArchived = work.isArchived
                         store.toggleWorkArchived(work.id)
-                        store.showToast(wasArchived ? "已恢复《\(work.title)》至在研列表" : "已归档《\(work.title)》")
                     } label: {
                         Text(work.isArchived ? "恢复" : "归档")
                             .font(.system(size: 10.3, weight: .medium))

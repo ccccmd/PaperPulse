@@ -62,6 +62,7 @@ namespace PaperPulse.Windows
         private DateTimeOffset _autoHideGraceUntil = DateTimeOffset.MinValue;
 
         // Drag State
+        private bool _isDragPending;
         private bool _isDragging;
         private Point _dragStartScreenDip;
         private double _dragStartWindowLeft;
@@ -1143,17 +1144,20 @@ namespace PaperPulse.Windows
         private void OnWindowPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             if (IsEdgeTucked) return;
-            if (IsInteractiveElement(e.OriginalSource as DependencyObject)) return;
+            if (IsInteractiveElement(e.OriginalSource as DependencyObject))
+            {
+                _isDragPending = false;
+                return;
+            }
 
-            BeginAnimation(LeftProperty, null);
-            _isDragging = true;
+            _isDragPending = true;
+            _isDragging = false;
             var screenPt = PointToScreen(e.GetPosition(this));
             var (dpiX, dpiY) = _win32?.GetReliableDpiScale() ?? (1.0, 1.0);
 
             _dragStartScreenDip = new Point(screenPt.X / dpiX, screenPt.Y / dpiY);
             _dragStartWindowLeft = Left;
             _dragStartWindowTop = Top;
-            CaptureMouse();
         }
 
         private void OnWindowPreviewMouseMove(object sender, MouseEventArgs e)
@@ -1163,16 +1167,29 @@ namespace PaperPulse.Windows
                 GlassTheme.UpdateCursorSpecularForAll(RootCanvas, e.GetPosition(RootCanvas));
             }
 
-            if (!_isDragging) return;
+            if (!_isDragging && !_isDragPending) return;
             if (e.LeftButton != MouseButtonState.Pressed)
             {
-                EndWindowDrag();
+                _isDragPending = false;
+                if (_isDragging) EndWindowDrag();
                 return;
             }
 
             var screenPt = PointToScreen(e.GetPosition(this));
             var (dpiX, dpiY) = _win32?.GetReliableDpiScale() ?? (1.0, 1.0);
             var curDip = new Point(screenPt.X / dpiX, screenPt.Y / dpiY);
+
+            if (_isDragPending && !_isDragging)
+            {
+                var dx = curDip.X - _dragStartScreenDip.X;
+                var dy = curDip.Y - _dragStartScreenDip.Y;
+                if (Math.Sqrt(dx * dx + dy * dy) < 4.0) return;
+
+                BeginAnimation(LeftProperty, null);
+                _isDragPending = false;
+                _isDragging = true;
+                CaptureMouse();
+            }
 
             Left = _dragStartWindowLeft + (curDip.X - _dragStartScreenDip.X);
             Top = _dragStartWindowTop + (curDip.Y - _dragStartScreenDip.Y);
@@ -1224,6 +1241,7 @@ namespace PaperPulse.Windows
 
         private void OnWindowPreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
+            _isDragPending = false;
             if (_isDragging)
             {
                 EndWindowDrag();
@@ -1232,6 +1250,7 @@ namespace PaperPulse.Windows
 
         private void EndWindowDrag()
         {
+            _isDragPending = false;
             _isDragging = false;
             ReleaseMouseCapture();
 
@@ -1271,7 +1290,8 @@ namespace PaperPulse.Windows
                 {
                     return true;
                 }
-                if (cur is FrameworkElement fe && fe.Tag is string tag && tag == "Interactive")
+                if (cur is FrameworkElement fe &&
+                    ((fe.Tag is string tag && tag == "Interactive") || fe.Cursor == Cursors.Hand))
                 {
                     return true;
                 }
@@ -3157,7 +3177,7 @@ namespace PaperPulse.Windows
         private FrameworkElement BuildOpticalSpineAndSectionsList()
         {
             var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             var spine = BuildTemporalHorizonOpticalSpine();
@@ -3185,7 +3205,7 @@ namespace PaperPulse.Windows
         {
             var canvas = new Canvas
             {
-                Width = 18,
+                Width = 22,
                 VerticalAlignment = VerticalAlignment.Stretch,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 ClipToBounds = false
@@ -3198,9 +3218,9 @@ namespace PaperPulse.Windows
 
                 var axisLine = new Shapes.Line
                 {
-                    X1 = 8,
+                    X1 = 9,
                     Y1 = 8,
-                    X2 = 8,
+                    X2 = 9,
                     Y2 = h + 4,
                     Stroke = GlassTheme.WhiteAlpha(0.11),
                     StrokeThickness = 1.2
@@ -3210,8 +3230,8 @@ namespace PaperPulse.Windows
                 (double Days, string Label)[] ticks =
                 {
                     (7, "7d"),
-                    (30, "30"),
-                    (90, "90")
+                    (30, "30d"),
+                    (90, "90d")
                 };
 
                 foreach (var (days, label) in ticks)
@@ -3224,7 +3244,7 @@ namespace PaperPulse.Windows
                         Height = 4,
                         Fill = days <= 7 ? GlassTheme.UrgentCoralBrush : GlassTheme.WhiteAlpha(0.32)
                     };
-                    Canvas.SetLeft(tickDot, 6);
+                    Canvas.SetLeft(tickDot, 7);
                     Canvas.SetTop(tickDot, y);
                     canvas.Children.Add(tickDot);
 
@@ -3251,7 +3271,7 @@ namespace PaperPulse.Windows
                     Opacity = 0.0,
                     RenderTransform = _spineBeadTranslate
                 };
-                Canvas.SetLeft(_spineBead, 4);
+                Canvas.SetLeft(_spineBead, 5);
                 Canvas.SetTop(_spineBead, 0);
                 canvas.Children.Add(_spineBead);
 
@@ -3283,7 +3303,9 @@ namespace PaperPulse.Windows
             SidebarSection.Notifications => Store.NotificationItems,
             SidebarSection.Conferences => Store.ConferenceItems,
             SidebarSection.Journals => Store.JournalSubTab == 0 ? Store.SpecialIssueItems : Store.CoreJournalItems,
-            SidebarSection.Revisions => Store.ShowArchivedWorks ? Store.ArchivedWorkItems : Store.PersonalRevisionItems,
+            SidebarSection.Revisions => Store.ShowArchivedWorks
+                ? Store.PersonalRevisionItems.Concat(Store.ArchivedWorkItems).ToList()
+                : Store.PersonalRevisionItems,
             _ => new List<TrackedDisplayItem>()
         };
 
@@ -3408,7 +3430,7 @@ namespace PaperPulse.Windows
                 if (Store.ArchivedWorkCount > 0 || Store.ShowArchivedWorks)
                 {
                     var archToggle = CreateSubTabBtn(
-                        Store.ShowArchivedWorks ? $"返回在研 ({Store.PersonalRevisionItems.Count})" : $"已归档 ({Store.ArchivedWorkCount})",
+                        $"已归档 ({Store.ArchivedWorkCount})",
                         Store.ShowArchivedWorks,
                         () =>
                         {

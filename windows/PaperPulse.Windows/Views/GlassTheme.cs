@@ -44,8 +44,8 @@ namespace PaperPulse.Windows.Views
         public static readonly SolidColorBrush TextMutedBrush = CreateFrozenBrush(Color.FromArgb(153, 255, 255, 255));
         public static readonly SolidColorBrush DarkBadgeFgBrush = CreateFrozenBrush(Color.FromRgb(10, 36, 16));
 
-        public static readonly FontFamily UiFont = new FontFamily("Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI");
-        public static readonly FontFamily MonoFont = new FontFamily("Cascadia Mono, Consolas, Segoe UI");
+        public static readonly FontFamily UiFont = new FontFamily("Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI, Segoe UI Emoji");
+        public static readonly FontFamily MonoFont = new FontFamily("Cascadia Mono, Consolas, Segoe UI, Segoe UI Emoji");
 
         public static List<TrackedGlassIslandOptics> ActiveIslands { get; } = new List<TrackedGlassIslandOptics>();
 

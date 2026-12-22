@@ -45,6 +45,7 @@ namespace PaperPulse.Core.Services
         private int _undoGeneration;
         private List<ResearchWorkProject>? _deletedWorksUndoSnapshot;
         private string? _deletedPinnedWorkId;
+        private ActiveSprintConfig? _deletedActiveSprintSnapshot;
         private int _celebrationBurstToken;
         private int _sprintIgnitionToken;
         private bool _sprintIgnitionIsAllClear;
@@ -240,6 +241,7 @@ namespace PaperPulse.Core.Services
         public int SprintIgnitionToken => _sprintIgnitionToken;
         public bool SprintIgnitionIsAllClear => _sprintIgnitionIsAllClear;
         public bool IsPrivacyMaskActive => Preferences.PresentationPrivacyMode || _isScreenMirrored;
+        public string MaskedWorkTitle(string rawTitle) => IsPrivacyMaskActive ? "在投稿件" : rawTitle;
         public int UnreadDiffCount => DiffNotices.Count(d => !d.IsRead);
         public int ArchivedWorkCount => ResearchWorks.Count(w => w.IsArchived);
 
@@ -740,11 +742,11 @@ namespace PaperPulse.Core.Services
             if (initialKind == SubmissionEventKind.Accepted)
             {
                 TriggerCelebrationBurst();
-                ShowToast($"🎉 恭喜录用！已建立工作档案：{title}");
+                ShowToast($"🎉 恭喜录用！已建立工作档案：{MaskedWorkTitle(title)}");
             }
             else
             {
-                ShowToast($"✍️ 已建立工作档案：{title}");
+                ShowToast($"✍️ 已建立工作档案：{MaskedWorkTitle(title)}");
             }
             return work;
         }
@@ -805,7 +807,7 @@ namespace PaperPulse.Core.Services
             }
 
             ShowToast(kind == SubmissionEventKind.Accepted
-                ? $"🎉 恭喜录用！已记入《{work.Title}》历程"
+                ? $"🎉 恭喜录用！已记入《{MaskedWorkTitle(work.Title)}》历程"
                 : $"已记录新进展：{venueAbbr} · {kind.Label()}");
         }
 
@@ -843,7 +845,8 @@ namespace PaperPulse.Core.Services
             var work = ResearchWorks.FirstOrDefault(w => w.Id == workId);
             if (work == null) return;
             work.IsArchived = !work.IsArchived;
-            if (work.IsArchived && ActiveSprint?.TargetWatchKey == $"work:{workId}")
+            if (work.IsArchived &&
+                (ActiveSprint?.TargetWatchKey == $"work:{workId}" || ActiveSprint?.TargetItemId == $"work-{workId}"))
             {
                 ClearActiveSprint();
             }
@@ -857,7 +860,9 @@ namespace PaperPulse.Core.Services
                 var restored = _unfilteredActiveWorks.FirstOrDefault(x => x.WorkProject?.Id == workId);
                 if (restored != null) PinnedItem = restored;
             }
-            ShowToast(work.IsArchived ? $"已归档《{work.Title}》" : $"已恢复《{work.Title}》至在研列表");
+            ShowToast(work.IsArchived
+                ? $"已归档《{MaskedWorkTitle(work.Title)}》"
+                : $"已恢复《{MaskedWorkTitle(work.Title)}》至在研列表");
         }
 
         public void DeleteResearchWork(string workId)
@@ -866,18 +871,20 @@ namespace PaperPulse.Core.Services
             if (target == null) return;
             var prevSnapshot = ResearchWorks.Select(w => w.Clone()).ToList();
             var prevPinWorkId = PinnedItem?.WorkProject?.Id;
+            ActiveSprintConfig? clearedSprintSnapshot = null;
 
-            ResearchWorks.RemoveAll(w => w.Id == workId);
-            if (ActiveSprint?.TargetWatchKey == $"work:{workId}")
+            if (ActiveSprint?.TargetWatchKey == $"work:{workId}" || ActiveSprint?.TargetItemId == $"work-{workId}")
             {
+                clearedSprintSnapshot = ActiveSprint.Clone();
                 ClearActiveSprint();
             }
+            ResearchWorks.RemoveAll(w => w.Id == workId);
             if (PinnedItem?.WorkProject?.Id == workId)
             {
                 PinnedItem = null;
             }
             PersistWorksAndRecompute();
-            ArmUndoSnapshot(prevSnapshot, prevPinWorkId, $"已删除《{target.Title}》");
+            ArmUndoSnapshot(prevSnapshot, prevPinWorkId, $"已删除《{MaskedWorkTitle(target.Title)}》", clearedSprintSnapshot);
         }
 
         public bool UndoLastDelete()
@@ -885,14 +892,25 @@ namespace PaperPulse.Core.Services
             if (!_canUndoDelete || _deletedWorksUndoSnapshot == null) return false;
             var snapshot = _deletedWorksUndoSnapshot;
             var restorePinId = _deletedPinnedWorkId;
+            var restoreSprint = _deletedActiveSprintSnapshot;
             _undoGeneration++;
             _canUndoDelete = false;
             _deletedWorksUndoSnapshot = null;
             _deletedPinnedWorkId = null;
+            _deletedActiveSprintSnapshot = null;
 
             ResearchWorks.Clear();
             ResearchWorks.AddRange(snapshot.Select(w => w.Clone()));
             PersistWorksAndRecompute();
+
+            if (ActiveSprint == null && restoreSprint != null)
+            {
+                ActiveSprint = restoreSprint;
+                _service.SaveJson(ActiveSprint, "active_sprint.json");
+                RefreshSprintPdfStatus();
+                NotifyChanged(nameof(ActiveSprint));
+                NotifyChanged(nameof(ActiveSprintItem));
+            }
 
             if (!string.IsNullOrEmpty(restorePinId))
             {
@@ -947,7 +965,7 @@ namespace PaperPulse.Core.Services
             var refreshed = _unfilteredActiveWorks.Concat(_unfilteredArchivedWorks)
                 .FirstOrDefault(x => x.WorkProject?.Id == workId);
             if (refreshed != null) PinnedItem = refreshed;
-            ShowToast($"已更新《{work.Title}》工作信息");
+            ShowToast($"已更新《{MaskedWorkTitle(work.Title)}》工作信息");
         }
 
         public string ExportPortableBackupJson() =>
@@ -1176,7 +1194,7 @@ namespace PaperPulse.Core.Services
 
             var visiblePool = new List<TrackedDisplayItem>();
             var seenIds = new HashSet<string>();
-            var isSearching = !string.IsNullOrWhiteSpace(_searchText);
+            var isSearching = !string.IsNullOrWhiteSpace(_searchText) && !QuickCommandParser.IsCommandInput(_searchText);
 
             foreach (var sec in DomainAndRankExtensions.AllSections)
             {
@@ -1386,16 +1404,22 @@ namespace PaperPulse.Core.Services
             _canUndoDelete = false;
             _deletedWorksUndoSnapshot = null;
             _deletedPinnedWorkId = null;
+            _deletedActiveSprintSnapshot = null;
             _toastMessage = null;
             NotifyChanged(nameof(CanUndoDelete));
             NotifyChanged(nameof(ToastMessage));
         }
 
-        private async void ArmUndoSnapshot(List<ResearchWorkProject> prevWorks, string? prevPinWorkId, string message)
+        private async void ArmUndoSnapshot(
+            List<ResearchWorkProject> prevWorks,
+            string? prevPinWorkId,
+            string message,
+            ActiveSprintConfig? prevSprint = null)
         {
             var gen = ++_undoGeneration;
             _deletedWorksUndoSnapshot = prevWorks;
             _deletedPinnedWorkId = prevPinWorkId;
+            _deletedActiveSprintSnapshot = prevSprint;
             _canUndoDelete = true;
             _toastMessage = message;
             NotifyChanged(nameof(CanUndoDelete));
@@ -1407,6 +1431,7 @@ namespace PaperPulse.Core.Services
                 _canUndoDelete = false;
                 _deletedWorksUndoSnapshot = null;
                 _deletedPinnedWorkId = null;
+                _deletedActiveSprintSnapshot = null;
                 if (_toastMessage == message) _toastMessage = null;
                 NotifyChanged(nameof(CanUndoDelete));
                 NotifyChanged(nameof(ToastMessage));
@@ -1419,6 +1444,7 @@ namespace PaperPulse.Core.Services
             _canUndoDelete = false;
             _deletedWorksUndoSnapshot = null;
             _deletedPinnedWorkId = null;
+            _deletedActiveSprintSnapshot = null;
             _toastMessage = text;
             NotifyChanged(nameof(CanUndoDelete));
             NotifyChanged(nameof(ToastMessage));

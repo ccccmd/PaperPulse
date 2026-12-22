@@ -117,6 +117,7 @@ namespace PaperPulse.Windows.Views
                     FontWeight = FontWeights.SemiBold,
                     Foreground = GlassTheme.EmeraldBrush,
                     Cursor = Cursors.Hand,
+                    Tag = "Interactive",
                     Margin = new Thickness(0, 9, 0, 0)
                 };
                 linkText.MouseLeftButtonUp += (_, e) =>
@@ -283,6 +284,7 @@ namespace PaperPulse.Windows.Views
                     CornerRadius = new CornerRadius(10.5),
                     Background = GlassTheme.WhiteAlpha(0.09),
                     Cursor = Cursors.Hand,
+                    Tag = "Interactive",
                     VerticalAlignment = VerticalAlignment.Top,
                     Margin = new Thickness(6, 0, 0, 0),
                     ToolTip = "关闭固定详情卡",
@@ -376,6 +378,7 @@ namespace PaperPulse.Windows.Views
                         }
                     };
                     rollTimer.Start();
+                    primaryTb.Unloaded += (_, _) => rollTimer.Stop();
                 }
                 if (!string.IsNullOrEmpty(hero.Unit))
                 {
@@ -1028,6 +1031,7 @@ namespace PaperPulse.Windows.Views
                         laserTip.Opacity = 1.0;
                     };
                     tipTimer.Start();
+                    canvas.Unloaded += (_, _) => tipTimer.Stop();
                 }
 
                 var selIdx = points.FindIndex(p => p.Year == activePoint?.Year);
@@ -1128,6 +1132,7 @@ namespace PaperPulse.Windows.Views
                     Padding = new Thickness(7.5, 4, 7.5, 4),
                     Margin = new Thickness(0, 0, 5, 4),
                     Cursor = isStaticShareRender ? Cursors.Arrow : Cursors.Hand,
+                    Tag = isStaticShareRender ? null : "Interactive",
                     Child = chipRow
                 };
 
@@ -1209,7 +1214,7 @@ namespace PaperPulse.Windows.Views
                 });
                 foreach (var si in item.OpenSpecialIssues.Take(3))
                 {
-                    var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2), Cursor = Cursors.Hand };
+                    var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2), Cursor = Cursors.Hand, Tag = "Interactive" };
                     var dtTxt = new TextBlock
                     {
                         Text = si.Deadline.Length >= 10 ? si.Deadline.Substring(0, 10) : si.Deadline,
@@ -1256,7 +1261,8 @@ namespace PaperPulse.Windows.Views
                     FontSize = 10.8,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = GlassTheme.EmeraldBrush,
-                    Cursor = Cursors.Hand
+                    Cursor = Cursors.Hand,
+                    Tag = "Interactive"
                 };
                 btn.MouseLeftButtonUp += (_, e) =>
                 {
@@ -1412,6 +1418,7 @@ namespace PaperPulse.Windows.Views
                         FontSize = 8.5,
                         Foreground = GlassTheme.TextMutedBrush,
                         Cursor = Cursors.Hand,
+                        Tag = "Interactive",
                         Margin = new Thickness(5, 0, 0, 0),
                         VerticalAlignment = VerticalAlignment.Center,
                         ToolTip = "移除此条记录（可按 Ctrl+Z 撤销）"
@@ -1754,6 +1761,7 @@ namespace PaperPulse.Windows.Views
                 BorderThickness = new Thickness(0.8),
                 Padding = new Thickness(6.5, 4.5, 6.5, 4.5),
                 Cursor = Cursors.Hand,
+                Tag = "Interactive",
                 Child = new TextBlock
                 {
                     Text = title,

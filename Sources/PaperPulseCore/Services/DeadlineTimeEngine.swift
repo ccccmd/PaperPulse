@@ -106,13 +106,15 @@ public enum DeadlineTimeEngine {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = tz
 
-        let normalized = text.count == 10 ? "\(text) 23:59:59" : text
-        let parts = normalized.split(whereSeparator: { $0 == " " || $0 == "T" })
+        let normalized = (!text.contains(" ") && !text.contains("T") && !text.contains("t"))
+            ? "\(text) 23:59:59"
+            : text
+        let parts = normalized.split(whereSeparator: { $0 == " " || $0 == "T" || $0 == "t" })
         guard parts.count >= 2 else { return nil }
         let dParts = parts[0].split(separator: "-")
         let tParts = parts[1].split(separator: ":")
         guard dParts.count == 3, tParts.count >= 2,
-              let year = Int(dParts[0]),
+              let year = Int(dParts[0]), (1970...2100).contains(year),
               let month = Int(dParts[1]), (1...12).contains(month),
               let day = Int(dParts[2]), (1...31).contains(day),
               let hour = Int(tParts[0]), (0...23).contains(hour),
@@ -130,7 +132,12 @@ public enum DeadlineTimeEngine {
         comps.minute = minute
         comps.second = second
         comps.timeZone = tz
-        return cal.date(from: comps)
+        guard let date = cal.date(from: comps) else { return nil }
+        let verify = cal.dateComponents([.year, .month, .day], from: date)
+        guard verify.year == year, verify.month == month, verify.day == day else {
+            return nil
+        }
+        return date
     }
 
     /// 转换为可读的本地截止时间字符串（例如 "2027-01-12 19:59"）

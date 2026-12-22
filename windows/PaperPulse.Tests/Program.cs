@@ -709,6 +709,117 @@ namespace PaperPulse.Tests
                 v25Store.ResetAllFiltersAndSearch();
                 Expect(!v25Store.HasCustomFilterOrSearch && v25Store.Preferences.EnabledDomains.Count == 10 && v25Store.Preferences.EnabledRanks.Count == 3,
                     "ResetAllFiltersAndSearch must restore empty search, all 10 CCF domains, and all 3 CCF tiers");
+
+                // 7. V2.5 Adversarial Audit Regression Tests: Strict Calendar Date Bounds, Single-Digit Date Parsing, Local TimeZone Resolution, Stage-Aware QuickCommand Defaults, Sanitized Backup Import, Privacy Shield Toasts & ActiveSprint Undo Restore
+                Expect(DeadlineTimeEngine.ParseDeadlineDate("2027-02-29", "AoE") == null &&
+                       DeadlineTimeEngine.ParseDeadlineDate("2027-04-31 23:59:59", "UTC") == null &&
+                       DeadlineTimeEngine.ParseDeadlineDate("2028-02-29", "UTC") != null,
+                    "DeadlineTimeEngine must reject non-existent calendar dates (2027-02-29, 2027-04-31) while accepting leap-year 2028-02-29");
+
+                var singleDigitParsed = DeadlineTimeEngine.ParseDeadlineDate("2027-5-1", "UTC+8");
+                Expect(singleDigitParsed != null && DeadlineTimeEngine.FormatLocalDeadline(singleDigitParsed.Value, tzUtc8) == "2027-05-01 23:59",
+                    "Single-digit month/day date-only string '2027-5-1' must parse cleanly to 2027-05-01 23:59");
+
+                Expect(DeadlineTimeEngine.ParseTimeZone(TimeZoneInfo.Local.Id).BaseUtcOffset == TimeZoneInfo.Local.BaseUtcOffset,
+                    "DeadlineTimeEngine.ParseTimeZone(TimeZoneInfo.Local.Id) must resolve directly to TimeZoneInfo.Local");
+
+                var auditCatalog = new List<VenueCatalogEntry>
+                {
+                    new VenueCatalogEntry { Abbr = "TPAMI", Domain = CCFDomain.AI, Rank = CCFRank.A }
+                };
+                var cmdR1Def = QuickCommandParser.Parse("+ tpami r1", auditCatalog, colNow);
+                var cmdR2Def = QuickCommandParser.Parse("+ tpami r2", auditCatalog, colNow);
+                var cmdAbsSingle = QuickCommandParser.Parse("+ tpami r1 2027-5-1", auditCatalog, colNow);
+                var r1Gap = cmdR1Def != null ? (int)Math.Round((cmdR1Def.Deadline - colNow).TotalDays) : 0;
+                var r2Gap = cmdR2Def != null ? (int)Math.Round((cmdR2Def.Deadline - colNow).TotalDays) : 0;
+                Expect(r1Gap >= 44 && r1Gap <= 46 && r2Gap >= 20 && r2Gap <= 22 && cmdAbsSingle != null && string.IsNullOrEmpty(cmdAbsSingle.Note),
+                    "QuickCommandParser must use stage-aware follow-up defaults (R1 ~45d, R2 ~21d) and parse '2027-5-1' as deadline rather than note");
+
+                const string dirtyBackupJson = @"
+                {
+                  ""schemaVersion"": 1,
+                  ""exportedAtISO"": ""2026-12-22T12:00:00Z"",
+                  ""platform"": ""macOS"",
+                  ""watchedVenueKeys"": ["""", ""conf:AI:NeurIPS""],
+                  ""enabledDomains"": [""ai""],
+                  ""enabledRanks"": [""a""],
+                  ""reminderLeadDays"": [-3, 0, 7, 7, 14, 999],
+                  ""researchWorks"": [
+                    {
+                      ""id"": ""   "",
+                      ""title"": ""Imported Dirty Work"",
+                      ""currentVenueAbbr"": ""NeurIPS"",
+                      ""domain"": ""AI"",
+                      ""currentRank"": ""A"",
+                      ""createdAtISO"": ""2026-12-01T00:00:00Z"",
+                      ""isArchived"": false,
+                      ""events"": [
+                        { ""id"": ""dup-ev"", ""kind"": ""submitted"", ""timestampISO"": ""2026-12-01T00:00:00Z"", ""venueAbbr"": ""NeurIPS"", ""rank"": ""A"", ""note"": ""e1"" },
+                        { ""id"": ""dup-ev"", ""kind"": ""majorRevision"", ""timestampISO"": ""2026-12-10T00:00:00Z"", ""venueAbbr"": ""NeurIPS"", ""rank"": ""A"", ""note"": ""e2"" }
+                      ]
+                    }
+                  ]
+                }";
+                var dirtyPrefs = new UserPreferences();
+                var dirtyWorks = new List<ResearchWorkProject>();
+                WorkspaceBackupAndCollisionEngine.ImportBackupJson(dirtyBackupJson, dirtyPrefs, dirtyWorks);
+                Expect(dirtyPrefs.ReminderLeadDays.SequenceEqual(new[] { 14, 7 }) &&
+                       dirtyWorks.Count == 1 &&
+                       !string.IsNullOrWhiteSpace(dirtyWorks[0].Id) &&
+                       dirtyWorks[0].Events.Select(e => e.Id).Distinct().Count() == 2,
+                    "WorkspaceBackupAndCollisionEngine must sanitize blank work IDs, duplicate event IDs, and out-of-range reminderLeadDays");
+
+                v25Store.SelectAllRanks();
+                v25Store.ToggleRankFilter(CCFRank.A);
+                Expect(v25Store.Preferences.EnabledRanks.Count == 1 && v25Store.Preferences.EnabledRanks.Contains(CCFRank.A),
+                    "ToggleRankFilter(CCFRank.A) from all 3 tiers must solo-focus CCF-A");
+                v25Store.SelectAllRanks();
+
+                v25Store.Preferences.PresentationPrivacyMode = true;
+                const string secretTitle = "Confidential Zero-Day Kernel Exploit Manuscript";
+                var secretWork = v25Store.CreateResearchWork(
+                    secretTitle,
+                    "CCS",
+                    CCFDomain.SC,
+                    CCFRank.A,
+                    SubmissionEventKind.Submitted,
+                    colNow,
+                    null,
+                    null,
+                    "init",
+                    colNow.AddDays(15));
+                var createMasked = !(v25Store.ToastMessage?.Contains(secretTitle, StringComparison.Ordinal) ?? true) &&
+                                   (v25Store.ToastMessage?.Contains("在投稿件", StringComparison.Ordinal) ?? false);
+                v25Store.AppendJourneyEvent(secretWork.Id, SubmissionEventKind.Accepted, colNow, "CCS", CCFDomain.SC, CCFRank.A, null, null, "acc", colNow.AddDays(15));
+                var acceptMasked = !(v25Store.ToastMessage?.Contains(secretTitle, StringComparison.Ordinal) ?? true) &&
+                                   (v25Store.ToastMessage?.Contains("在投稿件", StringComparison.Ordinal) ?? false);
+                v25Store.ToggleWorkArchived(secretWork.Id);
+                var archiveMasked = !(v25Store.ToastMessage?.Contains(secretTitle, StringComparison.Ordinal) ?? true) &&
+                                    (v25Store.ToastMessage?.Contains("在投稿件", StringComparison.Ordinal) ?? false);
+                v25Store.ToggleWorkArchived(secretWork.Id);
+
+                var secretItem = v25Store.PersonalRevisionItems.FirstOrDefault(x => x.WorkProject?.Id == secretWork.Id);
+                Expect(secretItem != null, "Personal work item must exist in PersonalRevisionItems");
+                if (secretItem != null)
+                {
+                    v25Store.ToggleActiveSprint(secretItem);
+                    v25Store.ToggleSprintChecklistItem("abs");
+                    Expect(v25Store.ActiveSprint?.CompletedCount == 1, "ActiveSprint must record checklist progress on personal work");
+
+                    v25Store.DeleteResearchWork(secretWork.Id);
+                    var deleteMasked = !(v25Store.ToastMessage?.Contains(secretTitle, StringComparison.Ordinal) ?? true) &&
+                                       (v25Store.ToastMessage?.Contains("在投稿件", StringComparison.Ordinal) ?? false);
+                    Expect(createMasked && acceptMasked && archiveMasked && deleteMasked,
+                        "Privacy Shield must mask sensitive manuscript titles across create, accept, archive, and delete Toast banners");
+                    Expect(v25Store.ActiveSprint == null, "Deleting sprinting personal work must clear ActiveSprint");
+
+                    var restoredSprintWork = v25Store.UndoLastDelete();
+                    Expect(restoredSprintWork &&
+                           v25Store.ActiveSprint?.CompletedCount == 1 &&
+                           v25Store.ActiveSprintItem?.WorkProject?.Id == secretWork.Id,
+                        "UndoLastDelete must losslessly restore ActiveSprint configuration & checklist progress alongside deleted work");
+                }
+                v25Store.Preferences.PresentationPrivacyMode = false;
             }
             finally
             {

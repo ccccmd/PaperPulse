@@ -116,6 +116,7 @@ namespace PaperPulse.Windows.Views
                 FontWeight = FontWeights.Bold,
                 Foreground = GlassTheme.TextMutedBrush,
                 Cursor = Cursors.Hand,
+                Tag = "Interactive",
                 VerticalAlignment = VerticalAlignment.Center
             };
             closeBtn.MouseLeftButtonUp += (_, e) =>
@@ -154,6 +155,7 @@ namespace PaperPulse.Windows.Views
                 Background = GlassTheme.WhiteAlpha(0.08),
                 Padding = new Thickness(0, 7.5, 0, 7.5),
                 Cursor = Cursors.Hand,
+                Tag = "Interactive",
                 Child = new TextBlock
                 {
                     Text = "取消",
@@ -181,6 +183,7 @@ namespace PaperPulse.Windows.Views
                 Background = GlassTheme.EmeraldBrush,
                 Padding = new Thickness(0, 7.5, 0, 7.5),
                 Cursor = Cursors.Hand,
+                Tag = "Interactive",
                 Child = new TextBlock
                 {
                     Text = isEditingMeta ? "保存修改" : (isAppending ? "记入投稿历程" : "建立工作档案"),
@@ -334,9 +337,12 @@ namespace PaperPulse.Windows.Views
                     };
                     DockPanel.SetDock(trailTxt, Dock.Right);
                     row.Children.Add(trailTxt);
+                    var displayTitle = store.IsPrivacyMaskActive
+                        ? $"🔒 {store.MaskedWorkTitle(work.Title)}"
+                        : work.Title;
                     row.Children.Add(new TextBlock
                     {
-                        Text = $"{(sel ? "◉" : "○")} {work.Title}",
+                        Text = $"{(sel ? "◉" : "○")} {displayTitle}",
                         FontFamily = GlassTheme.UiFont,
                         FontSize = 11.2,
                         FontWeight = sel ? FontWeights.SemiBold : FontWeights.Normal,
@@ -351,6 +357,7 @@ namespace PaperPulse.Windows.Views
                         Padding = new Thickness(8, 5.5, 8, 5.5),
                         Margin = new Thickness(0, 0, 0, 4),
                         Cursor = Cursors.Hand,
+                        Tag = "Interactive",
                         Child = row
                     };
                     var captured = work;
@@ -469,19 +476,47 @@ namespace PaperPulse.Windows.Views
             }
             form.Children.Add(domWrap);
 
-            // CCF Rank
-            form.Children.Add(SectionLabel("CCF 等级"));
-            var rankRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-            foreach (var r in DomainAndRankExtensions.StandardTiers)
+            // CCF Rank & Event Occurrence Date (1:1 parity with macOS rankSelectorSection)
+            if (!isEditingMeta)
             {
-                var capturedRank = r;
-                rankRow.Children.Add(CreateSelectChip($"CCF {r}", draft.Rank == r, GlassTheme.RankColor(r), () =>
+                form.Children.Add(SectionLabel("CCF 等级与节点发生日期"));
+                var rankDateDock = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 8) };
+                var evDateBox = CreateValidatedDateTextBox(draft.EventDate, dt => draft.EventDate = dt);
+                evDateBox.Width = 104;
+                evDateBox.Margin = new Thickness(6, 0, 0, 0);
+                DockPanel.SetDock(evDateBox, Dock.Right);
+                rankDateDock.Children.Add(evDateBox);
+
+                var rankRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                foreach (var r in DomainAndRankExtensions.StandardTiers)
                 {
-                    draft.Rank = capturedRank;
-                    onRequestRebuild();
-                }));
+                    var capturedRank = r;
+                    var chip = CreateSelectChip($"CCF {r}", draft.Rank == r, GlassTheme.RankColor(r), () =>
+                    {
+                        draft.Rank = capturedRank;
+                        onRequestRebuild();
+                    });
+                    chip.Margin = new Thickness(0, 0, 4.5, 0);
+                    rankRow.Children.Add(chip);
+                }
+                rankDateDock.Children.Add(rankRow);
+                form.Children.Add(rankDateDock);
             }
-            form.Children.Add(rankRow);
+            else
+            {
+                form.Children.Add(SectionLabel("当前目标 CCF 等级"));
+                var rankRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+                foreach (var r in DomainAndRankExtensions.StandardTiers)
+                {
+                    var capturedRank = r;
+                    rankRow.Children.Add(CreateSelectChip($"CCF {r}", draft.Rank == r, GlassTheme.RankColor(r), () =>
+                    {
+                        draft.Rank = capturedRank;
+                        onRequestRebuild();
+                    }));
+                }
+                form.Children.Add(rankRow);
+            }
 
             // Manuscript ID & Review Scores (only when creating or appending an event)
             if (!isEditingMeta)
@@ -520,10 +555,7 @@ namespace PaperPulse.Windows.Views
 
             if (draft.HasNextDeadline)
             {
-                var dateBox = CreateGlassTextBox(draft.DeadlineDate.ToString("yyyy-MM-dd"), "YYYY-MM-DD", v =>
-                {
-                    if (DateTime.TryParse(v, out var dt)) draft.DeadlineDate = dt.Date;
-                });
+                var dateBox = CreateValidatedDateTextBox(draft.DeadlineDate, dt => draft.DeadlineDate = dt);
                 dateBox.Margin = new Thickness(0, 0, 0, 8);
                 form.Children.Add(dateBox);
             }
@@ -565,6 +597,7 @@ namespace PaperPulse.Windows.Views
                 FontWeight = FontWeights.Bold,
                 Foreground = GlassTheme.TextMutedBrush,
                 Cursor = Cursors.Hand,
+                Tag = "Interactive",
                 VerticalAlignment = VerticalAlignment.Center
             };
             closeBtn.MouseLeftButtonUp += (_, e) =>
@@ -595,7 +628,8 @@ namespace PaperPulse.Windows.Views
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = GlassTheme.UrgentCoralBrush,
-                Cursor = Cursors.Hand
+                Cursor = Cursors.Hand,
+                Tag = "Interactive"
             };
             quitTxt.MouseLeftButtonUp += (_, e) =>
             {
@@ -691,6 +725,7 @@ namespace PaperPulse.Windows.Views
                     Padding = new Thickness(8, 5, 8, 5),
                     Margin = new Thickness(0, 0, 0, 4),
                     Cursor = Cursors.Hand,
+                    Tag = "Interactive",
                     Child = mStack
                 };
                 var captured = mode;
@@ -756,10 +791,10 @@ namespace PaperPulse.Windows.Views
                     Orientation = Orientation.Horizontal,
                     Margin = new Thickness(0, 0, 0, 8)
                 };
-                var confettiBtn = CreateSelectChip("🎉 预览录用流光礼花", true, GlassTheme.RankAGoldColor, () =>
+                var confettiBtn = CreateSelectChip("✦ 预览录用流光礼花", true, GlassTheme.RankAGoldColor, () =>
                 {
                     store.TriggerCelebrationBurst();
-                    store.ShowToast("🎉 录用流光礼花预览 · 祝 Paper 篇篇命中！");
+                    store.ShowToast("✦ 录用流光礼花预览 · 祝 Paper 篇篇命中！");
                 });
                 fxPreviewRow.Children.Add(confettiBtn);
 
@@ -902,6 +937,7 @@ namespace PaperPulse.Windows.Views
                 BorderThickness = new Thickness(0.8),
                 Padding = new Thickness(6, 5.5, 6, 5.5),
                 Cursor = Cursors.Hand,
+                Tag = "Interactive",
                 Child = new TextBlock
                 {
                     Text = title,
@@ -932,6 +968,7 @@ namespace PaperPulse.Windows.Views
                 Padding = new Thickness(7.5, 3.8, 7.5, 3.8),
                 Margin = new Thickness(0, 0, 4.5, 4.5),
                 Cursor = Cursors.Hand,
+                Tag = "Interactive",
                 Child = new TextBlock
                 {
                     Text = title,
@@ -992,6 +1029,24 @@ namespace PaperPulse.Windows.Views
                 Padding = new Thickness(7.5, 6.5, 7.5, 6.5),
                 Child = grid
             };
+        }
+
+        private static Border CreateValidatedDateTextBox(DateTime initialDate, Action<DateTime> onValidDate)
+        {
+            Border? wrapper = null;
+            wrapper = CreateGlassTextBox(initialDate.ToString("yyyy-MM-dd"), "YYYY-MM-DD", v =>
+            {
+                if (DeadlineTimeEngine.ParseDeadlineDate(v, TimeZoneInfo.Local.Id) is { } parsed)
+                {
+                    onValidDate(parsed.LocalDateTime.Date);
+                    if (wrapper != null) wrapper.BorderBrush = GlassTheme.WhiteAlpha(0.16);
+                }
+                else if (wrapper != null)
+                {
+                    wrapper.BorderBrush = GlassTheme.AlphaBrush(GlassTheme.UrgentCoralColor, 0.72);
+                }
+            });
+            return wrapper;
         }
     }
 }

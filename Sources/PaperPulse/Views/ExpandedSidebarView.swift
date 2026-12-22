@@ -417,7 +417,8 @@ public struct ExpandedSidebarView: View {
                     Text(preview.previewDescription)
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(GlassTheme.emerald)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     Button("创建 ⏎") {
                         HapticEngine.alignmentClick()
@@ -644,11 +645,7 @@ public struct ExpandedSidebarView: View {
                     isSelected: selected,
                     tint: GlassTheme.rankColor(rank)
                 ) {
-                    if allRanksSelected {
-                        store.preferences.enabledRanks = [rank]
-                    } else {
-                        store.toggleRankFilter(rank)
-                    }
+                    store.toggleRankFilter(rank)
                 }
             }
 
@@ -905,7 +902,9 @@ public struct ExpandedSidebarView: View {
                         if items.isEmpty {
                             emptySectionHint(for: section)
                         } else {
-                            let isShowingAll = store.showAllItemsInSections.contains(section) || !store.searchText.isEmpty
+                            let isSearching = !store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                && !QuickCommandParser.isCommandInput(store.searchText)
+                            let isShowingAll = store.showAllItemsInSections.contains(section) || isSearching
                             let defaultCap = 50
                             let displayed = isShowingAll ? items : Array(items.prefix(defaultCap))
                             LazyVStack(alignment: .leading, spacing: 3) {
@@ -913,7 +912,7 @@ public struct ExpandedSidebarView: View {
                                     venueTreeRow(item: item, section: section)
                                 }
                             }
-                            if items.count > defaultCap && store.searchText.isEmpty {
+                            if items.count > defaultCap && !isSearching {
                                 Button {
                                     HapticEngine.subtleTick()
                                     withAnimation(.easeOut(duration: 0.18)) {
@@ -954,6 +953,7 @@ public struct ExpandedSidebarView: View {
 
         return GeometryReader { geo in
             let h = max(geo.size.height, 24)
+            let spanH = min(max(h, 80), 260)
             ZStack(alignment: .top) {
                 // Optical fiber core line
                 Rectangle()
@@ -972,19 +972,32 @@ public struct ExpandedSidebarView: View {
                     .offset(x: 8)
 
                 if showTicks {
-                    horizonTick(label: "7d", y: min(h - 14, 20), color: GlassTheme.urgentCoral)
-                    if h > 130 {
-                        horizonTick(label: "30d", y: min(h - 16, h * 0.44), color: GlassTheme.emerald)
+                    horizonTick(label: "7d", y: min(spanH - 14, 18), color: GlassTheme.urgentCoral)
+                    if h > 110 {
+                        horizonTick(label: "30d", y: min(spanH - 16, spanH * 0.44), color: GlassTheme.emerald)
                     }
-                    if h > 250 {
-                        horizonTick(label: "90d", y: min(h - 16, h * 0.80), color: GlassTheme.rankCCyan)
+                    if h > 200 {
+                        horizonTick(label: "90d", y: min(spanH - 16, spanH * 0.80), color: GlassTheme.rankCCyan)
                     }
 
-                    // Live sliding optical caliper bead mapped to hovered item's remaining days
-                    if let days = interactionState.hoveredRowHorizonDays,
-                       interactionState.hoveredRowID?.hasPrefix("\(section.rawValue)-") == true {
+                    // Live sliding optical caliper bead mapped to hovered or pinned item's remaining days
+                    let activeHorizonDays: Double? = {
+                        if let days = interactionState.hoveredRowHorizonDays,
+                           interactionState.hoveredRowID?.hasPrefix("\(section.rawValue)-") == true {
+                            return days
+                        }
+                        if interactionState.hoveredRowID == nil,
+                           let inspected = store.inspectedItem,
+                           let target = inspected.targetDate,
+                           itemsForSection(section).contains(where: { $0.id == inspected.id }) {
+                            return max(0.0, target.timeIntervalSince(store.now) / 86400.0)
+                        }
+                        return nil
+                    }()
+
+                    if let days = activeHorizonDays {
                         let norm = min(1.0, max(0.0, log(max(1.0, days + 1.0)) / log(120.0)))
-                        let beadY = 12.0 + CGFloat(norm) * max(10.0, h - 24.0)
+                        let beadY = 12.0 + CGFloat(norm) * max(10.0, spanH - 24.0)
                         Circle()
                             .fill(days <= 7.0 ? GlassTheme.urgentCoral : GlassTheme.emerald)
                             .frame(width: 6.5, height: 6.5)
