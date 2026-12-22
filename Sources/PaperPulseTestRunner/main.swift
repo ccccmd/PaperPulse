@@ -471,6 +471,139 @@ struct PaperPulseTestRunner {
               snapPersonalOnly.watchedMonthCount == 0 && snapPersonalOnly.personalMonthCount == 3,
               "Calendar scope filter cleanly isolates Watched Conferences (4) vs Personal Submissions (3)")
 
+        // 15. Multi-Monitor Menu Bar Summon, Fitts Top-Edge Boundary, 58pt Rail Seam Ownership, Desktop-Pin Elevation & Unplug Recovery
+        let monA = MonitorBoundsSnapshot(
+            id: "mon-laptop",
+            fullFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            visibleFrame: CGRect(x: 0, y: 40, width: 1440, height: 835)
+        )
+        let monB = MonitorBoundsSnapshot(
+            id: "mon-ext4k",
+            fullFrame: CGRect(x: 1440, y: 0, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: 1440, y: 0, width: 2560, height: 1415)
+        )
+        let monLower = MonitorBoundsSnapshot(
+            id: "mon-lower",
+            fullFrame: CGRect(x: 0, y: -1080, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 0, y: -1080, width: 1920, height: 1055)
+        )
+        let multiScreens = [monA, monB, monLower]
+
+        // 15a. Fitts's Law top-pixel menu bar click (y == fullFrame.maxY == 1440, where CGRect.contains returns false!)
+        let topEdgeClickB = MultiMonitorPlacementEngine.resolveScreen(
+            forPoint: CGPoint(x: 2800, y: 1440),
+            in: multiScreens,
+            preferTopEdgeOwnerOnTie: true
+        )
+        let stackedSeamMenuClickLower = MultiMonitorPlacementEngine.resolveScreen(
+            forPoint: CGPoint(x: 600, y: 0),
+            in: multiScreens,
+            preferTopEdgeOwnerOnTie: true
+        )
+        check(topEdgeClickB?.id == "mon-ext4k" && stackedSeamMenuClickLower?.id == "mon-lower",
+              "Menu bar top-edge Fitts click (y == maxY) & vertical seam click resolve to exact clicked display")
+
+        // 15b. 58pt collapsed rail at x=[1450, 1508] on monB while 676pt outer transparent canvas center (x=1182) is on monA
+        let railOnSeamRect = MultiMonitorPlacementEngine.visibleMainIslandRectAppKit(
+            windowOrigin: CGPoint(x: 844, y: 500),
+            canvasSize: CGSize(width: 676, height: 690),
+            horizontalPad: 12,
+            islandWidth: 58,
+            islandHeight: 564,
+            flipDetailToLeft: true,
+            isEdgeTucked: false
+        )
+        let resolvedRailScreen = MultiMonitorPlacementEngine.resolveScreen(forVisibleIsland: railOnSeamRect, in: multiScreens)
+        check(Int(railOnSeamRect.minX) == 1450 && resolvedRailScreen?.id == "mon-ext4k",
+              "58pt collapsed rail inside 676pt transparent canvas resolves to mon-ext4k by visible island rather than outer canvas center")
+
+        // 15c. Clicking Menu Bar on Monitor B while panel is visible on Monitor A MUST summon & relocate to Monitor B (never hide!)
+        let islandOnA = CGRect(x: 18, y: 180, width: 332, height: 656)
+        let crossMonitorDecision = MultiMonitorPlacementEngine.decideSummonOrHide(
+            isPanelVisible: true,
+            isEdgeTucked: false,
+            pinMode: .alwaysOnTop,
+            isTemporarilyRaisedAboveWindows: false,
+            currentIslandRect: islandOnA,
+            targetScreen: monB
+        )
+        check(crossMonitorDecision == .summonToScreen(targetScreenID: "mon-ext4k", shouldRelocate: true, shouldRaiseAboveWindows: false),
+              "Clicking Menu Bar on Display B while panel is on Display A summons & migrates panel to Display B instead of hiding")
+
+        let relocatedToB = MultiMonitorPlacementEngine.computeSafeWindowOriginAppKit(
+            currentWindowOrigin: CGPoint(x: 6, y: 168),
+            previousScreen: monA,
+            targetScreen: monB,
+            canvasSize: CGSize(width: 676, height: 690),
+            horizontalPad: 12,
+            dockedEdgeGap: 6,
+            islandWidth: 332,
+            islandHeight: 656,
+            hasOpenDetailCard: false,
+            edgeDockSide: .right,
+            currentFlipDetailToLeft: false
+        )
+        let islandAfterRelocateB = MultiMonitorPlacementEngine.visibleMainIslandRectAppKit(
+            windowOrigin: relocatedToB.origin,
+            canvasSize: CGSize(width: 676, height: 690),
+            horizontalPad: 12,
+            islandWidth: 332,
+            islandHeight: 656,
+            flipDetailToLeft: relocatedToB.flipDetailToLeft,
+            isEdgeTucked: false
+        )
+        let secondClickOnB = MultiMonitorPlacementEngine.decideSummonOrHide(
+            isPanelVisible: true,
+            isEdgeTucked: false,
+            pinMode: .alwaysOnTop,
+            isTemporarilyRaisedAboveWindows: false,
+            currentIslandRect: islandAfterRelocateB,
+            targetScreen: monB
+        )
+        check(MultiMonitorPlacementEngine.isIslandClearlyVisible(islandRect: islandAfterRelocateB, on: monB, minimumFraction: 0.99) &&
+              secondClickOnB == .hideToMenuBar,
+              "Relocated island sits 100% inside Display B visibleFrame and hides cleanly on second same-screen click")
+
+        // 15d. Desktop-Pinned mode covered by windows elevates on first menu bar click, then hides on second click
+        let desktopPinnedFirstClick = MultiMonitorPlacementEngine.decideSummonOrHide(
+            isPanelVisible: true,
+            isEdgeTucked: false,
+            pinMode: .desktopPinned,
+            isTemporarilyRaisedAboveWindows: false,
+            currentIslandRect: islandAfterRelocateB,
+            targetScreen: monB
+        )
+        let desktopPinnedSecondClick = MultiMonitorPlacementEngine.decideSummonOrHide(
+            isPanelVisible: true,
+            isEdgeTucked: false,
+            pinMode: .desktopPinned,
+            isTemporarilyRaisedAboveWindows: true,
+            currentIslandRect: islandAfterRelocateB,
+            targetScreen: monB
+        )
+        check(desktopPinnedFirstClick == .summonToScreen(targetScreenID: "mon-ext4k", shouldRelocate: false, shouldRaiseAboveWindows: true) &&
+              desktopPinnedSecondClick == .hideToMenuBar,
+              "Desktop-pinned panel buried under normal windows elevates to front on Menu Bar click instead of silently hiding")
+
+        // 15e. Internal multi-monitor seam protection: cursor deep on Monitor B must never falsely untuck handle on Monitor A's right seam
+        let seamNoiseOnAdjacentMonitor = MultiMonitorPlacementEngine.evaluateTuckedEdgeCursorZone(
+            cursor: CGPoint(x: 2100, y: 460),
+            dockedScreenVisibleFrame: monA.visibleFrame,
+            side: .right,
+            flipDetailToLeft: true,
+            handleVerticalRange: 400...532
+        )
+        let trueEdgeHover = MultiMonitorPlacementEngine.evaluateTuckedEdgeCursorZone(
+            cursor: CGPoint(x: 1436, y: 460),
+            dockedScreenVisibleFrame: monA.visibleFrame,
+            side: .right,
+            flipDetailToLeft: true,
+            handleVerticalRange: 400...532
+        )
+        check(!seamNoiseOnAdjacentMonitor.shouldAnticipate && !seamNoiseOnAdjacentMonitor.shouldUntuck &&
+              trueEdgeHover.shouldAnticipate && trueEdgeHover.shouldUntuck,
+              "Multi-monitor internal seam bounds prevent adjacent-screen cursor movement from falsely untucking docked edge handle")
+
         print("=== Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 {
             exit(1)

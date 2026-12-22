@@ -53,10 +53,12 @@ namespace PaperPulse.Windows
         // Window Mechanics State
         public bool FlipDetailToLeft { get; private set; }
         public bool IsEdgeTucked { get; private set; }
+        public bool IsTemporarilyRaisedAboveWindows { get; private set; }
         private bool _tuckAnticipation;
         private EdgeDockSide _magneticSnapPreview = EdgeDockSide.None;
         private int _outsideHoverTicks;
         private int _tuckHoverTicks;
+        private DateTimeOffset _autoHideGraceUntil = DateTimeOffset.MinValue;
 
         // Drag State
         private bool _isDragging;
@@ -118,7 +120,14 @@ namespace PaperPulse.Windows
             PreviewMouseLeftButtonUp += OnWindowPreviewMouseLeftButtonUp;
             MouseLeave += (_, _) => GlassTheme.UpdateCursorSpecularForAll(RootCanvas, null);
             IsVisibleChanged += (_, _) => SyncMotionRenderSubscription();
-            Activated += (_, _) => _win32?.SendToDesktopBottomIfPinned();
+            Activated += (_, _) =>
+            {
+                if (!IsTemporarilyRaisedAboveWindows)
+                {
+                    _win32?.SendToDesktopBottomIfPinned();
+                }
+            };
+            Deactivated += (_, _) => DropTemporaryDesktopPinElevationIfNeeded();
 
             SourceInitialized += (_, _) =>
             {
@@ -126,10 +135,14 @@ namespace PaperPulse.Windows
                     this,
                     Store,
                     ToggleWindowVisibility,
+                    () => SummonWindowToCursorScreen(flashLocatorPulse: false),
+                    QueryTrayVisibilityMenuTitle,
                     ToggleEdgeTuck,
                     ToggleExpandedWidth,
                     side => SnapToScreenEdge(side, tuckImmediately: false),
-                    ExportWatchlistIcs);
+                    ExportWatchlistIcs,
+                    ReconcileWindowWithinConnectedScreens,
+                    RebuildVisuals);
 
                 _win32.Initialize(enableSystemTrayAndHotKey: !_headlessMode);
                 RestoreInitialWindowPlacement();
@@ -534,40 +547,190 @@ namespace PaperPulse.Windows
         // ====================================================================
 
         public double ActiveSidebarWidth => Store.IsExpanded ? ExpandedSidebarWidth : CollapsedRailWidth;
+        public double ActiveSidebarHeight => Store.IsExpanded ? 656.0 : 562.0;
+
+        public ScreenRect2D GetVisibleSidebarIslandRect(
+            double? candidateLeft = null,
+            double? candidateTop = null,
+            bool? flipLeft = null,
+            bool? tucked = null)
+        {
+            var wl = candidateLeft ?? (double.IsNaN(Left) ? 0.0 : Left);
+            var wt = candidateTop ?? (double.IsNaN(Top) ? 0.0 : Top);
+            return MultiMonitorPlacementEngine.VisibleMainIslandRectWpf(
+                wl,
+                wt,
+                CanvasWidth,
+                CanvasHeight,
+                HorizontalPad,
+                VerticalPad,
+                ActiveSidebarWidth,
+                ActiveSidebarHeight,
+                flipLeft ?? FlipDetailToLeft,
+                tucked ?? IsEdgeTucked);
+        }
+
+        private List<MonitorBoundsSnapshot> GetConnectedMonitorsOrFallback(out Point cursorDip, out bool mirrored)
+        {
+            if (_win32 != null)
+            {
+                var (monitors, cur, mir) = _win32.QueryAllMonitorsDip();
+                cursorDip = cur;
+                mirrored = mir;
+                if (monitors.Count > 0) return monitors;
+            }
+            var wa = SystemParameters.WorkArea;
+            cursorDip = new Point(wa.Left + wa.Width * 0.5, wa.Top + 20);
+            mirrored = false;
+            return new List<MonitorBoundsSnapshot>
+            {
+                new MonitorBoundsSnapshot
+                {
+                    Id = "primary",
+                    IsPrimary = true,
+                    FullFrame = new ScreenRect2D(wa.Left, wa.Top, wa.Width, wa.Height),
+                    WorkArea = new ScreenRect2D(wa.Left, wa.Top, wa.Width, wa.Height)
+                }
+            };
+        }
+
+        private MonitorBoundsSnapshot ResolveCurrentIslandMonitor()
+        {
+            var monitors = GetConnectedMonitorsOrFallback(out _, out var mirrored);
+            Store.UpdateScreenMirroringState(mirrored);
+            return MultiMonitorPlacementEngine.ResolveScreenForVisibleIsland(GetVisibleSidebarIslandRect(), monitors)
+                   ?? monitors[0];
+        }
+
+        private MonitorBoundsSnapshot ResolveCursorTargetMonitor()
+        {
+            var monitors = GetConnectedMonitorsOrFallback(out var cursorDip, out var mirrored);
+            Store.UpdateScreenMirroringState(mirrored);
+            return MultiMonitorPlacementEngine.ResolveScreenForPoint(cursorDip.X, cursorDip.Y, monitors)
+                   ?? monitors.FirstOrDefault(m => m.IsPrimary)
+                   ?? monitors[0];
+        }
 
         private Rect QueryCurrentWorkArea()
         {
             if (_win32 != null)
             {
-                var (workArea, _, mirrored) = _win32.QueryScreenMetrics(new Rect(Left, Top, Width, Height));
+                var (workArea, _, mirrored) = _win32.QueryScreenMetrics(GetVisibleSidebarIslandRect());
                 Store.UpdateScreenMirroringState(mirrored);
                 if (workArea.Width > 200 && workArea.Height > 200) return workArea;
             }
             return SystemParameters.WorkArea;
         }
 
+        public void GrantSummonAutoHideGrace(double seconds = 3.2)
+        {
+            _autoHideGraceUntil = DateTimeOffset.UtcNow.AddSeconds(seconds);
+            _outsideHoverTicks = 0;
+        }
+
+        public void DropTemporaryDesktopPinElevationIfNeeded()
+        {
+            if (!IsTemporarilyRaisedAboveWindows) return;
+            IsTemporarilyRaisedAboveWindows = false;
+            if (Store.Preferences.WindowPinMode == WindowPinMode.DesktopPinned)
+            {
+                _win32?.ApplyPinMode(WindowPinMode.DesktopPinned, temporarilyRaisedForSummon: false);
+            }
+        }
+
         private void RestoreInitialWindowPlacement()
         {
-            var work = QueryCurrentWorkArea();
+            var monitors = GetConnectedMonitorsOrFallback(out _, out var mirrored);
+            Store.UpdateScreenMirroringState(mirrored);
+            var primary = monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors[0];
+
             var saved = _dataService.LoadUserFile<SavedWindowPosition>("window_state.json");
             if (saved != null)
             {
                 FlipDetailToLeft = saved.FlipDetailToLeft;
                 IsEdgeTucked = saved.IsEdgeTucked && Store.Preferences.EdgeDockSide != EdgeDockSide.None;
-                Left = Math.Clamp(saved.Left, work.Left - CanvasWidth + 80, work.Right - 80);
-                Top = Math.Clamp(saved.Top, work.Top - 8, work.Bottom - 140);
+
+                var savedIsland = GetVisibleSidebarIslandRect(saved.Left, saved.Top, saved.FlipDetailToLeft, IsEdgeTucked);
+                var targetMon = MultiMonitorPlacementEngine.ResolveScreenForVisibleIsland(savedIsland, monitors) ?? primary;
+                var work = new Rect(targetMon.WorkArea.Left, targetMon.WorkArea.Top, targetMon.WorkArea.Width, targetMon.WorkArea.Height);
+
                 if (Store.Preferences.EdgeDockSide != EdgeDockSide.None)
                 {
+                    Left = saved.Left;
+                    Top = saved.Top;
                     ApplyDockedEdgeCoordinates(work, Store.Preferences.EdgeDockSide, IsEdgeTucked);
+                }
+                else
+                {
+                    var safe = MultiMonitorPlacementEngine.ComputeSafeWindowOriginWpf(
+                        saved.Left,
+                        saved.Top,
+                        null,
+                        targetMon,
+                        CanvasWidth,
+                        CanvasHeight,
+                        HorizontalPad,
+                        VerticalPad,
+                        4.0,
+                        ActiveSidebarWidth,
+                        ActiveSidebarHeight,
+                        Store.InspectedItem != null,
+                        DetailGap + DetailCardWidth,
+                        EdgeDockSide.None,
+                        FlipDetailToLeft);
+                    Left = safe.Left;
+                    Top = safe.Top;
+                    FlipDetailToLeft = safe.FlipDetailToLeft;
                 }
             }
             else
             {
-                // Default: crisp top-right placement with Detail Card popping to the left
+                // Default: crisp top-right placement on primary monitor with Detail Card popping to the left
                 FlipDetailToLeft = true;
                 Store.Preferences.EdgeDockSide = EdgeDockSide.None;
-                Left = work.Right - CanvasWidth - 8;
-                Top = Math.Max(work.Top + 18, work.Top + (work.Height - CanvasHeight) * 0.22);
+                Left = primary.WorkArea.Right - CanvasWidth - 8;
+                Top = Math.Max(primary.WorkArea.Top + 18, primary.WorkArea.Top + (primary.WorkArea.Height - CanvasHeight) * 0.22);
+            }
+        }
+
+        public void ReconcileWindowWithinConnectedScreens()
+        {
+            var targetMon = ResolveCurrentIslandMonitor();
+            var work = new Rect(targetMon.WorkArea.Left, targetMon.WorkArea.Top, targetMon.WorkArea.Width, targetMon.WorkArea.Height);
+
+            if (Store.Preferences.EdgeDockSide != EdgeDockSide.None)
+            {
+                ApplyDockedEdgeCoordinates(work, Store.Preferences.EdgeDockSide, IsEdgeTucked, animate: false);
+                RebuildVisuals();
+                SaveWindowPlacement();
+                return;
+            }
+
+            var curIsland = GetVisibleSidebarIslandRect();
+            if (!MultiMonitorPlacementEngine.IsIslandClearlyVisible(curIsland, targetMon, 0.92))
+            {
+                var safe = MultiMonitorPlacementEngine.ComputeSafeWindowOriginWpf(
+                    Left,
+                    Top,
+                    null,
+                    targetMon,
+                    CanvasWidth,
+                    CanvasHeight,
+                    HorizontalPad,
+                    VerticalPad,
+                    4.0,
+                    ActiveSidebarWidth,
+                    ActiveSidebarHeight,
+                    Store.InspectedItem != null,
+                    DetailGap + DetailCardWidth,
+                    EdgeDockSide.None,
+                    FlipDetailToLeft);
+                BeginAnimation(LeftProperty, null);
+                Left = safe.Left;
+                Top = safe.Top;
+                FlipDetailToLeft = safe.FlipDetailToLeft;
+                RebuildVisuals();
+                SaveWindowPlacement();
             }
         }
 
@@ -630,14 +793,28 @@ namespace PaperPulse.Windows
             {
                 ApplyDockedEdgeCoordinates(QueryCurrentWorkArea(), Store.Preferences.EdgeDockSide, tucked: false);
             }
-            else if (FlipDetailToLeft)
-            {
-                // Keep right edge of island stationary when right-aligned
-                // Right edge is Left + CanvasWidth - HorizontalPad, which is already invariant!
-            }
             else
             {
-                // Left edge is Left + HorizontalPad, also invariant!
+                var curMon = ResolveCurrentIslandMonitor();
+                var safe = MultiMonitorPlacementEngine.ComputeSafeWindowOriginWpf(
+                    Left,
+                    Top,
+                    curMon,
+                    curMon,
+                    CanvasWidth,
+                    CanvasHeight,
+                    HorizontalPad,
+                    VerticalPad,
+                    4.0,
+                    ActiveSidebarWidth,
+                    ActiveSidebarHeight,
+                    Store.InspectedItem != null,
+                    DetailGap + DetailCardWidth,
+                    EdgeDockSide.None,
+                    FlipDetailToLeft);
+                Left = safe.Left;
+                Top = safe.Top;
+                FlipDetailToLeft = safe.FlipDetailToLeft;
                 _ = oldWidth - newWidth;
             }
 
@@ -690,7 +867,9 @@ namespace PaperPulse.Windows
                 BeginAnimation(LeftProperty, null);
                 Left = targetLeft;
             }
-            Top = Math.Clamp(Top, work.Top - VerticalPad + 6, work.Bottom - 160);
+            var minTop = work.Top + 6.0 - VerticalPad;
+            var maxTop = work.Bottom - 6.0 - ActiveSidebarHeight - VerticalPad;
+            Top = maxTop < minTop ? minTop : Math.Max(minTop, Math.Min(Top, maxTop));
         }
 
         public void ToggleEdgeTuck()
@@ -715,59 +894,149 @@ namespace PaperPulse.Windows
             SaveWindowPlacement();
         }
 
+        public string QueryTrayVisibilityMenuTitle()
+        {
+            var targetMon = ResolveCursorTargetMonitor();
+            var decision = MultiMonitorPlacementEngine.DecideSummonOrHide(
+                IsVisible,
+                IsEdgeTucked,
+                Store.Preferences.WindowPinMode,
+                IsTemporarilyRaisedAboveWindows,
+                GetVisibleSidebarIslandRect(),
+                targetMon);
+
+            if (decision.ShouldHide)
+            {
+                return "隐藏至系统托盘 (Ctrl+Shift+D)";
+            }
+            if (IsVisible && !IsEdgeTucked && decision.ShouldRelocate)
+            {
+                return "移至当前屏幕并显示 (Ctrl+Shift+D)";
+            }
+            return "显示 PaperPulse 悬浮面板 (Ctrl+Shift+D)";
+        }
+
+        public void SummonWindowToCursorScreen(MonitorBoundsSnapshot? explicitTarget = null, bool flashLocatorPulse = true)
+        {
+            var prevMon = ResolveCurrentIslandMonitor();
+            var targetMon = explicitTarget ?? ResolveCursorTargetMonitor();
+            var wasVisible = IsVisible && !IsEdgeTucked;
+            var didRelocateOrRaise = !wasVisible;
+
+            GrantSummonAutoHideGrace();
+
+            var curIsland = GetVisibleSidebarIslandRect();
+            var clearlyOnTarget = !IsEdgeTucked && MultiMonitorPlacementEngine.IsIslandClearlyVisible(curIsland, targetMon);
+
+            if (IsEdgeTucked)
+            {
+                IsEdgeTucked = false;
+                _tuckAnticipation = false;
+                _tuckHoverTicks = 0;
+            }
+
+            if (!clearlyOnTarget)
+            {
+                didRelocateOrRaise = true;
+                var safe = MultiMonitorPlacementEngine.ComputeSafeWindowOriginWpf(
+                    Left,
+                    Top,
+                    prevMon,
+                    targetMon,
+                    CanvasWidth,
+                    CanvasHeight,
+                    HorizontalPad,
+                    VerticalPad,
+                    4.0,
+                    ActiveSidebarWidth,
+                    ActiveSidebarHeight,
+                    Store.InspectedItem != null,
+                    DetailGap + DetailCardWidth,
+                    Store.Preferences.EdgeDockSide,
+                    FlipDetailToLeft);
+                BeginAnimation(LeftProperty, null);
+                Left = safe.Left;
+                Top = safe.Top;
+                FlipDetailToLeft = safe.FlipDetailToLeft;
+                SaveWindowPlacement();
+            }
+
+            if (!IsVisible)
+            {
+                Show();
+            }
+
+            if (Store.Preferences.WindowPinMode == WindowPinMode.DesktopPinned)
+            {
+                if (!IsTemporarilyRaisedAboveWindows) didRelocateOrRaise = true;
+                IsTemporarilyRaisedAboveWindows = true;
+                _win32?.ApplyPinMode(WindowPinMode.DesktopPinned, temporarilyRaisedForSummon: true);
+            }
+            else
+            {
+                IsTemporarilyRaisedAboveWindows = false;
+                _win32?.ApplyPinMode(Store.Preferences.WindowPinMode, temporarilyRaisedForSummon: false);
+            }
+
+            RebuildVisuals();
+            Activate();
+
+            if (flashLocatorPulse && didRelocateOrRaise && !_headlessMode)
+            {
+                StartSprintIgnitionSweep(isAllClear: true);
+            }
+        }
+
         public void ToggleWindowVisibility()
         {
-            if (IsVisible)
+            var targetMon = ResolveCursorTargetMonitor();
+            var decision = MultiMonitorPlacementEngine.DecideSummonOrHide(
+                IsVisible,
+                IsEdgeTucked,
+                Store.Preferences.WindowPinMode,
+                IsTemporarilyRaisedAboveWindows,
+                GetVisibleSidebarIslandRect(),
+                targetMon);
+
+            if (decision.ShouldHide)
             {
+                IsTemporarilyRaisedAboveWindows = false;
                 Hide();
             }
             else
             {
-                Show();
-                if (IsEdgeTucked)
-                {
-                    IsEdgeTucked = false;
-                    if (Store.Preferences.EdgeDockSide != EdgeDockSide.None)
-                    {
-                        ApplyDockedEdgeCoordinates(QueryCurrentWorkArea(), Store.Preferences.EdgeDockSide, tucked: false);
-                    }
-                    RebuildVisuals();
-                }
-                if (Store.Preferences.WindowPinMode == WindowPinMode.DesktopPinned)
-                {
-                    _win32?.SendToDesktopBottomIfPinned();
-                }
-                else
-                {
-                    Activate();
-                }
+                SummonWindowToCursorScreen(targetMon);
             }
         }
 
         private void EvaluateAutoHideAndAnticipation()
         {
             if (!IsVisible || _isDragging || _win32 == null) return;
-            var (work, cursor, mirrored) = _win32.QueryScreenMetrics(new Rect(Left, Top, Width, Height));
+            var (work, cursor, mirrored) = _win32.QueryScreenMetrics(GetVisibleSidebarIslandRect());
             Store.UpdateScreenMirroringState(mirrored);
 
             if (IsEdgeTucked)
             {
                 var side = Store.Preferences.EdgeDockSide;
                 var handleRect = GetTuckedHandleScreenRect();
-                var distToHandle = DistanceToRect(cursor, handleRect);
+                var workSnap = new ScreenRect2D(work.Left, work.Top, work.Width, work.Height);
+                var zone = MultiMonitorPlacementEngine.EvaluateTuckedEdgeCursorZone(
+                    cursor.X,
+                    cursor.Y,
+                    workSnap,
+                    side,
+                    FlipDetailToLeft,
+                    handleRect.Top,
+                    handleRect.Bottom);
 
-                var shouldAnticipate = distToHandle <= 44.0;
-                if (shouldAnticipate != _tuckAnticipation)
+                if (zone.ShouldAnticipate != _tuckAnticipation)
                 {
-                    _tuckAnticipation = shouldAnticipate;
+                    _tuckAnticipation = zone.ShouldAnticipate;
                     RebuildVisuals();
                 }
 
-                // Hover inside handle or flush screen edge for >= 120ms untucks automatically
-                var onEdgeStrip = (side == EdgeDockSide.Left && cursor.X <= work.Left + 8 && cursor.Y >= handleRect.Top - 12 && cursor.Y <= handleRect.Bottom + 12)
-                               || (side == EdgeDockSide.Right && cursor.X >= work.Right - 8 && cursor.Y >= handleRect.Top - 12 && cursor.Y <= handleRect.Bottom + 12);
-
-                if (handleRect.Contains(cursor) || onEdgeStrip)
+                // Hover inside handle or bounded flush screen edge (never bleeding across multi-monitor seams!) untucks automatically
+                if (handleRect.Contains(cursor) || zone.ShouldUntuck)
                 {
                     _tuckHoverTicks++;
                     if (_tuckHoverTicks >= 1)
@@ -788,13 +1057,18 @@ namespace PaperPulse.Windows
 
             // Clear transient hover detail card when mouse leaves window bounds (unless pinned)
             var activeBounds = GetActiveInteractiveScreenRect();
-            if (!activeBounds.Contains(cursor) && Store.HoveredItem != null && Store.PinnedItem == null)
+            if (activeBounds.Contains(cursor))
+            {
+                _autoHideGraceUntil = DateTimeOffset.MinValue;
+            }
+            else if (Store.HoveredItem != null && Store.PinnedItem == null)
             {
                 Store.HoveredItem = null;
             }
 
-            // Docked Auto-Hide when cursor leaves active bounds
-            if (Store.Preferences.AutoHideWhenDocked &&
+            // Docked Auto-Hide when cursor leaves active bounds (suppressed during Tray/Hotkey summon grace window!)
+            if (DateTimeOffset.UtcNow >= _autoHideGraceUntil &&
+                Store.Preferences.AutoHideWhenDocked &&
                 Store.Preferences.EdgeDockSide != EdgeDockSide.None &&
                 !Store.IsShowingAddRevision &&
                 !Store.IsShowingSettings &&
@@ -864,13 +1138,7 @@ namespace PaperPulse.Windows
             BeginAnimation(LeftProperty, null);
             _isDragging = true;
             var screenPt = PointToScreen(e.GetPosition(this));
-            var dpiX = 1.0;
-            var dpiY = 1.0;
-            if (PresentationSource.FromVisual(this)?.CompositionTarget is { } ct)
-            {
-                dpiX = ct.TransformToDevice.M11;
-                dpiY = ct.TransformToDevice.M22;
-            }
+            var (dpiX, dpiY) = _win32?.GetReliableDpiScale() ?? (1.0, 1.0);
 
             _dragStartScreenDip = new Point(screenPt.X / dpiX, screenPt.Y / dpiY);
             _dragStartWindowLeft = Left;
@@ -893,13 +1161,7 @@ namespace PaperPulse.Windows
             }
 
             var screenPt = PointToScreen(e.GetPosition(this));
-            var dpiX = 1.0;
-            var dpiY = 1.0;
-            if (PresentationSource.FromVisual(this)?.CompositionTarget is { } ct)
-            {
-                dpiX = ct.TransformToDevice.M11;
-                dpiY = ct.TransformToDevice.M22;
-            }
+            var (dpiX, dpiY) = _win32?.GetReliableDpiScale() ?? (1.0, 1.0);
             var curDip = new Point(screenPt.X / dpiX, screenPt.Y / dpiY);
 
             Left = _dragStartWindowLeft + (curDip.X - _dragStartScreenDip.X);
@@ -909,9 +1171,12 @@ namespace PaperPulse.Windows
             var sbLeft = GetSidebarScreenLeft();
             var sbRight = sbLeft + ActiveSidebarWidth;
             var sbCenter = sbLeft + ActiveSidebarWidth * 0.5;
+            var workMidX = work.Left + work.Width * 0.5;
 
-            // Zero-jump center-cross flip during live drag!
-            var shouldFlipLeft = sbCenter > (work.Left + work.Width * 0.5);
+            // Zero-jump center-cross flip during live drag with 36px hysteresis band!
+            var shouldFlipLeft = sbCenter > workMidX + 36.0
+                ? true
+                : (sbCenter < workMidX - 36.0 ? false : FlipDetailToLeft);
             if (shouldFlipLeft != FlipDetailToLeft)
             {
                 var shift = CanvasWidth - 2.0 * HorizontalPad - ActiveSidebarWidth;
@@ -3500,13 +3765,46 @@ namespace PaperPulse.Windows
                 win.ToggleEdgeTuck();
                 Check(!win.IsEdgeTucked, "Expected IsEdgeTucked == false after second ToggleEdgeTuck");
 
+                // 5. Disconnected External Monitor Void-Space Self-Healing & Cross-Monitor Summon
+                store.Preferences.EdgeDockSide = EdgeDockSide.None;
+                win.Left = -9600;
+                win.Top = 4200;
+                win.ReconcileWindowWithinConnectedScreens();
+                var healedIsland = win.GetVisibleSidebarIslandRect();
+                var curWork = SystemParameters.WorkArea;
+                var curSnap = new MonitorBoundsSnapshot
+                {
+                    Id = "primary",
+                    IsPrimary = true,
+                    FullFrame = new ScreenRect2D(curWork.Left, curWork.Top, curWork.Width, curWork.Height),
+                    WorkArea = new ScreenRect2D(curWork.Left, curWork.Top, curWork.Width, curWork.Height)
+                };
+                Check(MultiMonitorPlacementEngine.IsIslandClearlyVisible(healedIsland, curSnap, 0.95),
+                    $"Disconnected monitor void-space recovery failed: island at ({healedIsland.Left},{healedIsland.Top}) outside WorkArea ({curWork})");
+
+                // 6.Summon onto explicit secondary simulated monitor & DesktopPinned elevation
+                var simMon2 = new MonitorBoundsSnapshot
+                {
+                    Id = "sim-mon-2",
+                    IsPrimary = false,
+                    FullFrame = new ScreenRect2D(1920, 0, 2560, 1440),
+                    WorkArea = new ScreenRect2D(1920, 0, 2560, 1392)
+                };
+                store.Preferences.WindowPinMode = WindowPinMode.DesktopPinned;
+                win.SummonWindowToCursorScreen(simMon2, flashLocatorPulse: false);
+                var mon2Island = win.GetVisibleSidebarIslandRect();
+                Check(MultiMonitorPlacementEngine.IsIslandClearlyVisible(mon2Island, simMon2, 0.98) && win.IsTemporarilyRaisedAboveWindows,
+                    "SummonWindowToCursorScreen(simMon2) must relocate visible island 100% onto Monitor 2 and raise DesktopPinned window");
+                win.DropTemporaryDesktopPinElevationIfNeeded();
+                Check(!win.IsTemporarilyRaisedAboveWindows, "Expected IsTemporarilyRaisedAboveWindows == false after deactivation drop");
+
                 if (failures.Count > 0)
                 {
                     foreach (var f in failures) Console.Error.WriteLine($"FAIL: {f}");
                     return 1;
                 }
 
-                Console.WriteLine("PASS [8/8] PaperPulse for Windows window mechanics verified (zero-jump flip, 58px rail, magnetic snap, edge tuck).");
+                Console.WriteLine("PASS [11/11] PaperPulse for Windows window mechanics & multi-monitor recovery verified.");
                 return 0;
             }
             finally

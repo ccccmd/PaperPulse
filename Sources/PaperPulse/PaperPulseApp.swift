@@ -60,7 +60,8 @@ final class PaperPulseAppDelegate: NSObject, NSApplicationDelegate {
         )
         if !isCLIDiagnosticMode {
             hotKeyController = GlobalHotKeyController { [weak self] in
-                self?.interactionState.toggleVisibilityFromShortcutOrMenuBar()
+                let activeScreen = PanelInteractionState.resolveScreen(forGlobalPoint: NSEvent.mouseLocation)
+                self?.interactionState.toggleVisibilityFromShortcutOrMenuBar(onScreen: activeScreen)
             }
         }
 
@@ -83,6 +84,12 @@ final class PaperPulseAppDelegate: NSObject, NSApplicationDelegate {
                 NSApp.terminate(nil)
             }
         }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        let activeScreen = PanelInteractionState.resolveScreen(forGlobalPoint: NSEvent.mouseLocation)
+        interactionState?.showPanelFromMenuBarOrHotkey(onScreen: activeScreen)
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -533,6 +540,32 @@ final class PaperPulseAppDelegate: NSObject, NSApplicationDelegate {
             panel.sendEvent(upOut)
         }
         verify(store.isShowingDomainPopover == false, "Clicking outside domain menu collapses it automatically")
+
+        // 7. Disconnected External Monitor Void-Space Recovery & Desktop-Pin Summon Elevation
+        store.preferences.edgeDockSide = .none
+        panel.setFrameOrigin(NSPoint(x: -9600, y: 4200))
+        let offscreenIsland = interactionState.visibleMainIslandScreenRect()
+        let screenSnap = PanelInteractionState.monitorSnapshot(for: screen)
+        verify(!MultiMonitorPlacementEngine.isIslandClearlyVisible(islandRect: offscreenIsland, on: screenSnap),
+               "Simulated unplugged-monitor origin (-9600, 4200) places island outside active screen")
+
+        // Clicking menu bar on active `screen` while panel is "visible" off-screen MUST summon it onto `screen` (NOT hide it!)
+        interactionState.toggleVisibilityFromShortcutOrMenuBar(onScreen: screen)
+        let recoveredIsland = interactionState.visibleMainIslandScreenRect()
+        verify(panel.isVisible == true && MultiMonitorPlacementEngine.isIslandClearlyVisible(islandRect: recoveredIsland, on: screenSnap, minimumFraction: 0.98),
+               "Menu bar click while panel is stranded off-screen summons & clamps visible island 100% onto clicked screen (\(recoveredIsland))")
+
+        // Desktop-pinned buried panel summon temporary elevation & drop-back
+        store.preferences.windowPinMode = .desktopPinned
+        panel.applyPinMode(.desktopPinned, temporarilyRaisedForSummon: false)
+        interactionState.toggleVisibilityFromShortcutOrMenuBar(onScreen: screen)
+        verify(panel.isVisible == true && interactionState.isTemporarilyRaisedAboveWindows == true && panel.level == .floating,
+               "Menu bar summon in desktopPinned mode temporarily elevates panel above covering windows")
+        interactionState.dropTemporaryDesktopPinElevationIfNeeded()
+        verify(interactionState.isTemporarilyRaisedAboveWindows == false && panel.level != .floating,
+               "Clicking back into external app restores desktopPinned panel quietly to wallpaper level")
+        store.preferences.windowPinMode = .alwaysOnTop
+        panel.applyPinMode(.alwaysOnTop)
 
         return allPassed
     }

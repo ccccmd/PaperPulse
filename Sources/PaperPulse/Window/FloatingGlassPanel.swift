@@ -71,15 +71,19 @@ public final class PanelInteractionState: ObservableObject {
     public weak var panel: FloatingGlassPanel?
     public weak var store: CCFDataStore?
 
+    @Published public private(set) var isTemporarilyRaisedAboveWindows: Bool = false
     private var autoHideTimer: Timer?
     private var globalMouseDownMonitor: Any?
     private var appResignActiveObserver: NSObjectProtocol?
+    private var screenParametersObserver: NSObjectProtocol?
     private var cursorOutsideTicks: Int = 0
     private var lastTuckTimestamp: Date = .distantPast
+    private var autoHideGraceUntil: Date = .distantPast
 
     public init() {
         startAutoHideMonitor()
         startOutsideDomainPopoverDismissMonitors()
+        startScreenParametersObserver()
     }
 
     public var isDynamicEffectsEnabled: Bool {
@@ -148,6 +152,10 @@ public final class PanelInteractionState: ObservableObject {
             NotificationCenter.default.removeObserver(observer)
             appResignActiveObserver = nil
         }
+        if let screenObs = screenParametersObserver {
+            NotificationCenter.default.removeObserver(screenObs)
+            screenParametersObserver = nil
+        }
     }
 
     public func isPointInsideDomainPopoverMenu(_ canvasPoint: CGPoint) -> Bool {
@@ -175,15 +183,37 @@ public final class PanelInteractionState: ObservableObject {
         }
     }
 
+    public func dropTemporaryDesktopPinElevationIfNeeded() {
+        guard isTemporarilyRaisedAboveWindows else { return }
+        isTemporarilyRaisedAboveWindows = false
+        if let store, store.preferences.windowPinMode == .desktopPinned {
+            panel?.applyPinMode(.desktopPinned, temporarilyRaisedForSummon: false)
+        }
+    }
+
+    private func startScreenParametersObserver() {
+        screenParametersObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, !self.disableWindowStatePersistence else { return }
+                let mirrored = CGDisplayIsInMirrorSet(CGMainDisplayID()) != 0
+                self.store?.updateScreenMirroringState(mirrored)
+                self.reconcileWindowWithinConnectedScreens()
+            }
+        }
+    }
+
     private func startOutsideDomainPopoverDismissMonitors() {
         globalMouseDownMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self,
-                      !self.disableWindowStatePersistence,
-                      let store = self.store,
-                      store.isShowingDomainPopover else {
+                guard let self, !self.disableWindowStatePersistence else { return }
+                self.dropTemporaryDesktopPinElevationIfNeeded()
+                guard let store = self.store, store.isShowingDomainPopover else {
                     return
                 }
                 if let panel = self.panel, panel.isVisible {
@@ -208,6 +238,7 @@ public final class PanelInteractionState: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.disableWindowStatePersistence else { return }
+                self.dropTemporaryDesktopPinElevationIfNeeded()
                 self.dismissDomainPopoverAnimated()
             }
         }
@@ -216,6 +247,11 @@ public final class PanelInteractionState: ObservableObject {
     public var currentMainIslandWidth: CGFloat {
         guard let store else { return Self.expandedWidth }
         return store.isExpanded ? Self.expandedWidth : Self.collapsedWidth
+    }
+
+    public var currentMainIslandHeight: CGFloat {
+        guard let store else { return 656 }
+        return store.isExpanded ? 656 : 564
     }
 
     public func resetRevisionDraft(from store: CCFDataStore) {
@@ -278,31 +314,69 @@ public final class PanelInteractionState: ObservableObject {
         }
     }
 
-    /// 当从 58pt 窄胶囊展开为 332pt 完整侧栏时，校验并修正屏幕左右边界，防止在右侧边缘展开时溢出屏幕外
-    public func ensureExpandedIslandWithinScreenBounds() {
-        guard let panel, let screen = activeScreen() else { return }
+    /// 当从 58pt 窄胶囊展开为 332pt 完整侧栏时，校验并修正屏幕边界，防止在右侧边缘或多屏拼接缝处溢出屏幕外
+    public func ensureExpandedIslandWithinScreenBounds(onScreen explicitScreen: NSScreen? = nil) {
+        guard let panel, let screen = explicitScreen ?? activeScreen() else { return }
         if let side = store?.preferences.edgeDockSide, side != .none {
-            snapToEdge(side, animated: true, showFeedback: false)
+            snapToEdge(side, onScreen: screen, animated: true, showFeedback: false)
             return
         }
-        let vis = screen.visibleFrame
-        var origin = panel.frame.origin
-        let range = mainIslandScreenRangeX(forWindowMinX: origin.x)
-        if range.maxX > vis.maxX - Self.dockedEdgeGap {
-            origin.x -= (range.maxX - (vis.maxX - Self.dockedEdgeGap))
-            if origin.x + Self.canvasWidth * 0.5 > vis.midX {
-                flipDetailToLeft = true
-            }
-            panel.setFrameOrigin(origin)
-            saveWindowState(origin: origin)
-        } else if range.minX < vis.minX + Self.dockedEdgeGap {
-            origin.x += ((vis.minX + Self.dockedEdgeGap) - range.minX)
-            panel.setFrameOrigin(origin)
-            saveWindowState(origin: origin)
-        }
+        let targetSnap = Self.monitorSnapshot(for: screen)
+        let resolved = MultiMonitorPlacementEngine.computeSafeWindowOriginAppKit(
+            currentWindowOrigin: panel.frame.origin,
+            previousScreen: targetSnap,
+            targetScreen: targetSnap,
+            canvasSize: FloatingGlassPanel.canvasSize,
+            horizontalPad: Self.horizontalPad,
+            dockedEdgeGap: Self.dockedEdgeGap,
+            islandWidth: currentMainIslandWidth,
+            islandHeight: currentMainIslandHeight,
+            hasOpenDetailCard: store?.inspectedItem != nil,
+            edgeDockSide: .none,
+            currentFlipDetailToLeft: flipDetailToLeft
+        )
+        flipDetailToLeft = resolved.flipDetailToLeft
+        panel.setFrameOrigin(resolved.origin)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        saveWindowState(origin: resolved.origin)
     }
 
-    // MARK: - Exact Screen Geometry of Visible Main Glass Island
+    // MARK: - Exact Multi-Monitor Screen Geometry of Visible Main Glass Island
+
+    public static func screenIdentifier(for screen: NSScreen) -> String {
+        if let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+            return "display-\(num.uint32Value)"
+        }
+        let f = screen.frame
+        return "display-\(Int(f.minX))-\(Int(f.minY))-\(Int(f.width))x\(Int(f.height))"
+    }
+
+    public static func monitorSnapshot(for screen: NSScreen) -> MonitorBoundsSnapshot {
+        MonitorBoundsSnapshot(
+            id: screenIdentifier(for: screen),
+            fullFrame: screen.frame,
+            visibleFrame: screen.visibleFrame
+        )
+    }
+
+    public static func connectedMonitorPairs() -> [(screen: NSScreen, snapshot: MonitorBoundsSnapshot)] {
+        NSScreen.screens.map { ($0, monitorSnapshot(for: $0)) }
+    }
+
+    /// 精确解析全局坐标点所属显示器（彻底修复 macOS 顶部菜单栏 y == screen.frame.maxY 时 CGRect.contains 返回 false 的多屏盲区）
+    public static func resolveScreen(forGlobalPoint point: NSPoint) -> NSScreen? {
+        let pairs = connectedMonitorPairs()
+        guard let matched = MultiMonitorPlacementEngine.resolveScreen(
+            forPoint: point,
+            in: pairs.map(\.snapshot),
+            preferTopEdgeOwnerOnTie: true
+        ) else {
+            return NSScreen.main ?? NSScreen.screens.first
+        }
+        return pairs.first(where: { $0.snapshot.id == matched.id })?.screen
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+    }
 
     public func mainIslandScreenRangeX(forWindowMinX winX: CGFloat, flipLeft: Bool? = nil) -> (minX: CGFloat, maxX: CGFloat) {
         let flip = flipLeft ?? flipDetailToLeft
@@ -316,17 +390,36 @@ public final class PanelInteractionState: ObservableObject {
         }
     }
 
-    private func activeScreen(for windowFrame: NSRect? = nil) -> NSScreen? {
-        if let f = windowFrame {
-            let center = NSPoint(x: f.midX, y: f.midY)
-            if let match = NSScreen.screens.first(where: { $0.frame.contains(center) }) {
-                return match
-            }
-            if let overlap = NSScreen.screens.first(where: { $0.frame.intersects(f) }) {
-                return overlap
-            }
+    public func visibleMainIslandScreenRect(
+        forWindowOrigin origin: NSPoint? = nil,
+        flipLeft: Bool? = nil,
+        tucked: Bool? = nil
+    ) -> CGRect {
+        let winOrigin = origin ?? panel?.frame.origin ?? .zero
+        return MultiMonitorPlacementEngine.visibleMainIslandRectAppKit(
+            windowOrigin: winOrigin,
+            canvasSize: FloatingGlassPanel.canvasSize,
+            horizontalPad: Self.horizontalPad,
+            islandWidth: currentMainIslandWidth,
+            islandHeight: currentMainIslandHeight,
+            flipDetailToLeft: flipLeft ?? flipDetailToLeft,
+            isEdgeTucked: tucked ?? isEdgeTucked
+        )
+    }
+
+    /// 始终以【真正可见的毛玻璃主岛】（而非 676×690 透明外框！）定位当前所属屏幕，修复窄胶囊跨显示器拼接缝拖拽被磁吸拉回的 Bug
+    public func activeScreen(for windowFrame: NSRect? = nil) -> NSScreen? {
+        let pairs = Self.connectedMonitorPairs()
+        guard !pairs.isEmpty else { return nil }
+        let origin = windowFrame?.origin ?? panel?.frame.origin ?? .zero
+        let islandRect = visibleMainIslandScreenRect(forWindowOrigin: origin)
+        if let matched = MultiMonitorPlacementEngine.resolveScreen(
+            forVisibleIsland: islandRect,
+            in: pairs.map(\.snapshot)
+        ), let found = pairs.first(where: { $0.snapshot.id == matched.id })?.screen {
+            return found
         }
-        return panel?.screen ?? NSScreen.main ?? NSScreen.screens.first
+        return panel?.screen ?? NSScreen.main ?? pairs.first?.screen
     }
 
     // MARK: - Live Dragging with Zero-Jump Flip Compensation & Magnetic Edge Preview
@@ -411,28 +504,46 @@ public final class PanelInteractionState: ObservableObject {
 
     // MARK: - Magnetic Screen-Edge Snapping & Auto-Hide Tuck
 
-    public func snapToEdge(_ side: EdgeDockSide, animated: Bool = true, showFeedback: Bool = true) {
-        guard let panel, let screen = activeScreen() else { return }
-        let vis = screen.visibleFrame
+    public func grantSummonAutoHideGrace(seconds: TimeInterval = 3.2) {
+        autoHideGraceUntil = Date().addingTimeInterval(seconds)
+        cursorOutsideTicks = 0
+    }
+
+    public func snapToEdge(
+        _ side: EdgeDockSide,
+        onScreen explicitScreen: NSScreen? = nil,
+        animated: Bool = true,
+        showFeedback: Bool = true
+    ) {
+        guard let panel, let screen = explicitScreen ?? activeScreen() else { return }
+        let prevScreen = activeScreen().map(Self.monitorSnapshot(for:))
+        let targetSnap = Self.monitorSnapshot(for: screen)
         isEdgeTucked = false
+        edgePeekAnticipation = false
+        isHoveringEdgeHandle = false
         cursorOutsideTicks = 0
 
-        let targetX: CGFloat
-        switch side {
-        case .left:
-            flipDetailToLeft = false
-            targetX = vis.minX + Self.dockedEdgeGap - Self.horizontalPad
-        case .right:
-            flipDetailToLeft = true
-            targetX = vis.maxX - Self.dockedEdgeGap - (Self.canvasWidth - Self.horizontalPad)
-        case .none:
+        if side == .none {
             store?.preferences.edgeDockSide = .none
             saveWindowState(origin: panel.frame.origin)
             return
         }
 
-        let clampedY = min(max(vis.minY + 12, panel.frame.origin.y), vis.maxY - Self.canvasHeight - 8)
-        let targetOrigin = NSPoint(x: targetX, y: clampedY)
+        let resolved = MultiMonitorPlacementEngine.computeSafeWindowOriginAppKit(
+            currentWindowOrigin: panel.frame.origin,
+            previousScreen: prevScreen,
+            targetScreen: targetSnap,
+            canvasSize: FloatingGlassPanel.canvasSize,
+            horizontalPad: Self.horizontalPad,
+            dockedEdgeGap: Self.dockedEdgeGap,
+            islandWidth: currentMainIslandWidth,
+            islandHeight: currentMainIslandHeight,
+            hasOpenDetailCard: store?.inspectedItem != nil,
+            edgeDockSide: side,
+            currentFlipDetailToLeft: flipDetailToLeft
+        )
+        flipDetailToLeft = resolved.flipDetailToLeft
+        let targetOrigin = resolved.origin
 
         store?.preferences.edgeDockSide = side
         if !panel.isVisible {
@@ -448,6 +559,7 @@ public final class PanelInteractionState: ObservableObject {
         } else {
             panel.setFrameOrigin(targetOrigin)
         }
+        panel.contentView?.layoutSubtreeIfNeeded()
 
         saveWindowState(origin: targetOrigin)
         if showFeedback {
@@ -456,8 +568,8 @@ public final class PanelInteractionState: ObservableObject {
         }
     }
 
-    public func snapToNearestEdgeAndTuck() {
-        guard let panel, let screen = activeScreen() else { return }
+    public func snapToNearestEdgeAndTuck(onScreen explicitScreen: NSScreen? = nil) {
+        guard let panel, let screen = explicitScreen ?? activeScreen() else { return }
         var side = store?.preferences.edgeDockSide ?? .none
         if side == .none {
             let range = mainIslandScreenRangeX(forWindowMinX: panel.frame.minX)
@@ -465,15 +577,15 @@ public final class PanelInteractionState: ObservableObject {
             side = (center <= screen.visibleFrame.midX) ? .left : .right
             store?.preferences.edgeDockSide = side
         }
-        tuckToDockedEdge(side: side)
+        tuckToDockedEdge(side: side, onScreen: screen)
     }
 
-    public func tuckToDockedEdge(side explicitSide: EdgeDockSide? = nil) {
-        guard let panel, let screen = activeScreen() else { return }
+    public func tuckToDockedEdge(side explicitSide: EdgeDockSide? = nil, onScreen explicitScreen: NSScreen? = nil) {
+        guard let panel, let screen = explicitScreen ?? activeScreen() else { return }
         panel.resetDragStateIfNeeded()
         let side = explicitSide ?? store?.preferences.edgeDockSide ?? .left
         guard side != .none else {
-            snapToNearestEdgeAndTuck()
+            snapToNearestEdgeAndTuck(onScreen: screen)
             return
         }
 
@@ -486,7 +598,11 @@ public final class PanelInteractionState: ObservableObject {
         let targetX: CGFloat = (side == .left)
             ? vis.minX
             : (vis.maxX - Self.canvasWidth)
-        let clampedY = min(max(vis.minY + 20, panel.frame.origin.y), vis.maxY - Self.canvasHeight - 10)
+        let maxOriginY = vis.maxY - Self.dockedEdgeGap + 14 - Self.canvasHeight
+        let minOriginY = vis.minY + Self.dockedEdgeGap + currentMainIslandHeight + 14 - Self.canvasHeight
+        let clampedY = minOriginY > maxOriginY
+            ? maxOriginY
+            : min(max(minOriginY, panel.frame.origin.y), maxOriginY)
         lastTuckTimestamp = Date()
         isHoveringEdgeHandle = false
 
@@ -502,7 +618,7 @@ public final class PanelInteractionState: ObservableObject {
         }
     }
 
-    public func untuckFromEdge(fromHover: Bool = false) {
+    public func untuckFromEdge(fromHover: Bool = false, onScreen explicitScreen: NSScreen? = nil) {
         guard isEdgeTucked else { return }
         if fromHover && Date().timeIntervalSince(lastTuckTimestamp) < 0.45 {
             return
@@ -511,17 +627,21 @@ public final class PanelInteractionState: ObservableObject {
         cursorOutsideTicks = 0
         edgePeekAnticipation = false
         isHoveringEdgeHandle = false
+        if !fromHover {
+            grantSummonAutoHideGrace()
+        }
         HapticEngine.alignmentClick()
         withAnimation(GlassTheme.quintOutAnimation) {
             isEdgeTucked = false
         }
-        snapToEdge(side == .none ? .left : side, animated: true, showFeedback: false)
+        snapToEdge(side == .none ? .left : side, onScreen: explicitScreen, animated: true, showFeedback: false)
     }
 
-    // MARK: - Complete Hide & Summon
+    // MARK: - Multi-Monitor Aware Complete Hide, Cross-Screen Summon & Hot-Plug Recovery
 
     public func hideCompletelyToMenuBar() {
         panel?.resetDragStateIfNeeded()
+        isTemporarilyRaisedAboveWindows = false
         isPanelVisibleForMotion = false
         cursorCanvasPoint = nil
         store?.pinnedItem = nil
@@ -530,47 +650,173 @@ public final class PanelInteractionState: ObservableObject {
         panel?.orderOut(nil)
     }
 
-    public func showPanelFromMenuBarOrHotkey() {
+    public func summonDecision(forTargetScreen explicitScreen: NSScreen? = nil) -> MenuBarSummonAction? {
+        guard let panel,
+              let targetScreen = explicitScreen
+                ?? Self.resolveScreen(forGlobalPoint: NSEvent.mouseLocation)
+                ?? NSScreen.main
+                ?? NSScreen.screens.first else {
+            return nil
+        }
+        let targetSnap = Self.monitorSnapshot(for: targetScreen)
+        let pinMode = store?.preferences.windowPinMode ?? .alwaysOnTop
+        return MultiMonitorPlacementEngine.decideSummonOrHide(
+            isPanelVisible: panel.isVisible,
+            isEdgeTucked: isEdgeTucked,
+            pinMode: pinMode,
+            isTemporarilyRaisedAboveWindows: isTemporarilyRaisedAboveWindows,
+            currentIslandRect: visibleMainIslandScreenRect(),
+            targetScreen: targetSnap
+        )
+    }
+
+    public func showPanelFromMenuBarOrHotkey(
+        onScreen explicitScreen: NSScreen? = nil,
+        flashLocatorPulse: Bool = true
+    ) {
         guard let panel else { return }
+        let targetScreen = explicitScreen
+            ?? Self.resolveScreen(forGlobalPoint: NSEvent.mouseLocation)
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+
         isPanelVisibleForMotion = true
-        if isEdgeTucked {
-            panel.orderFrontRegardless()
-            untuckFromEdge()
-        } else {
-            panel.orderFrontRegardless()
-            if let side = store?.preferences.edgeDockSide, side != .none {
-                snapToEdge(side, animated: false, showFeedback: false)
+        grantSummonAutoHideGrace()
+
+        let pinMode = store?.preferences.windowPinMode ?? .alwaysOnTop
+        let wasVisibleBefore = panel.isVisible && !isEdgeTucked
+        var didRelocateOrRaise = !wasVisibleBefore
+
+        if let targetScreen {
+            let prevScreen = activeScreen().map(Self.monitorSnapshot(for:))
+            let targetSnap = Self.monitorSnapshot(for: targetScreen)
+            let curIsland = visibleMainIslandScreenRect()
+            let clearlyOnTarget = !isEdgeTucked && MultiMonitorPlacementEngine.isIslandClearlyVisible(
+                islandRect: curIsland,
+                on: targetSnap
+            )
+
+            if isEdgeTucked {
+                edgePeekAnticipation = false
+                isHoveringEdgeHandle = false
+                withAnimation(GlassTheme.quintOutAnimation) {
+                    isEdgeTucked = false
+                }
             }
+
+            if !clearlyOnTarget {
+                didRelocateOrRaise = true
+                let dockSide = store?.preferences.edgeDockSide ?? .none
+                let resolved = MultiMonitorPlacementEngine.computeSafeWindowOriginAppKit(
+                    currentWindowOrigin: panel.frame.origin,
+                    previousScreen: prevScreen,
+                    targetScreen: targetSnap,
+                    canvasSize: FloatingGlassPanel.canvasSize,
+                    horizontalPad: Self.horizontalPad,
+                    dockedEdgeGap: Self.dockedEdgeGap,
+                    islandWidth: currentMainIslandWidth,
+                    islandHeight: currentMainIslandHeight,
+                    hasOpenDetailCard: store?.inspectedItem != nil,
+                    edgeDockSide: dockSide,
+                    currentFlipDetailToLeft: flipDetailToLeft
+                )
+                flipDetailToLeft = resolved.flipDetailToLeft
+                panel.setFrameOrigin(resolved.origin)
+                panel.contentView?.layoutSubtreeIfNeeded()
+                saveWindowState(origin: resolved.origin)
+            }
+        } else if isEdgeTucked {
+            untuckFromEdge()
+        }
+
+        if pinMode == .desktopPinned {
+            if !isTemporarilyRaisedAboveWindows {
+                didRelocateOrRaise = true
+            }
+            isTemporarilyRaisedAboveWindows = true
+            panel.applyPinMode(.desktopPinned, temporarilyRaisedForSummon: true)
+        } else {
+            isTemporarilyRaisedAboveWindows = false
+            panel.applyPinMode(pinMode, temporarilyRaisedForSummon: false)
+        }
+        panel.orderFrontRegardless()
+
+        if flashLocatorPulse && didRelocateOrRaise && !disableWindowStatePersistence {
+            triggerSprintIgnition(isAllClear: true)
         }
     }
 
-    public func toggleVisibilityFromShortcutOrMenuBar() {
+    public func toggleVisibilityFromShortcutOrMenuBar(onScreen explicitScreen: NSScreen? = nil) {
         guard let panel else { return }
+        let targetScreen = explicitScreen
+            ?? Self.resolveScreen(forGlobalPoint: NSEvent.mouseLocation)
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+
+        if let targetScreen,
+           let decision = summonDecision(forTargetScreen: targetScreen) {
+            switch decision {
+            case .hideToMenuBar:
+                hideCompletelyToMenuBar()
+            case .summonToScreen:
+                showPanelFromMenuBarOrHotkey(onScreen: targetScreen)
+            }
+            return
+        }
+
         if !panel.isVisible || isEdgeTucked {
-            showPanelFromMenuBarOrHotkey()
+            showPanelFromMenuBarOrHotkey(onScreen: targetScreen)
         } else {
             hideCompletelyToMenuBar()
         }
     }
 
-    public func restoreSavedPositionOnLaunch() {
-        guard let panel else { return }
-        if let side = store?.preferences.edgeDockSide, side != .none {
-            snapToEdge(side, animated: false, showFeedback: false)
+    /// 显示器插拔、分辨率/排列变更或启动恢复时的坐标自愈：确保可见主岛 100% 落在有效屏幕工作区内，绝不悬空于已拔出的外接屏坐标
+    public func reconcileWindowWithinConnectedScreens() {
+        guard let panel, let resolvedScreen = activeScreen() else { return }
+        let snap = Self.monitorSnapshot(for: resolvedScreen)
+
+        if isEdgeTucked {
+            let side = store?.preferences.edgeDockSide ?? (flipDetailToLeft ? .right : .left)
+            tuckToDockedEdge(side: side == .none ? .left : side, onScreen: resolvedScreen)
             return
         }
+
+        let dockSide = store?.preferences.edgeDockSide ?? .none
+        if dockSide != .none {
+            snapToEdge(dockSide, onScreen: resolvedScreen, animated: false, showFeedback: false)
+            return
+        }
+
+        let curIsland = visibleMainIslandScreenRect()
+        if !MultiMonitorPlacementEngine.isIslandClearlyVisible(islandRect: curIsland, on: snap, minimumFraction: 0.92) {
+            let fixed = MultiMonitorPlacementEngine.computeSafeWindowOriginAppKit(
+                currentWindowOrigin: panel.frame.origin,
+                previousScreen: nil,
+                targetScreen: snap,
+                canvasSize: FloatingGlassPanel.canvasSize,
+                horizontalPad: Self.horizontalPad,
+                dockedEdgeGap: Self.dockedEdgeGap,
+                islandWidth: currentMainIslandWidth,
+                islandHeight: currentMainIslandHeight,
+                hasOpenDetailCard: store?.inspectedItem != nil,
+                edgeDockSide: .none,
+                currentFlipDetailToLeft: flipDetailToLeft
+            )
+            flipDetailToLeft = fixed.flipDetailToLeft
+            panel.setFrameOrigin(fixed.origin)
+            panel.contentView?.layoutSubtreeIfNeeded()
+            saveWindowState(origin: fixed.origin)
+        }
+    }
+
+    public func restoreSavedPositionOnLaunch() {
         if UserDefaults.standard.object(forKey: "paperpulse.win.flipLeft") != nil {
             flipDetailToLeft = UserDefaults.standard.bool(forKey: "paperpulse.win.flipLeft")
         } else {
             flipDetailToLeft = UserDefaults.standard.bool(forKey: "ccfglass.win.flipLeft")
         }
-        if let screen = activeScreen(for: panel.frame) {
-            let range = mainIslandScreenRangeX(forWindowMinX: panel.frame.minX)
-            if range.maxX > screen.visibleFrame.maxX + 20 || range.minX < screen.visibleFrame.minX - 20 {
-                snapToEdge(.left, animated: false, showFeedback: false)
-                store?.preferences.edgeDockSide = .none
-            }
-        }
+        reconcileWindowWithinConnectedScreens()
     }
 
     public func saveWindowState(origin: NSPoint) {
@@ -663,16 +909,22 @@ public final class PanelInteractionState: ObservableObject {
                 let mouse = NSEvent.mouseLocation
                 let vis = screen.visibleFrame
                 let side = store.preferences.edgeDockSide
-                let nearEdge: Bool
-                if side == .right || flipDetailToLeft {
-                    nearEdge = (vis.maxX - mouse.x) <= 44 && mouse.y >= panel.frame.minY && mouse.y <= panel.frame.maxY
-                } else {
-                    nearEdge = (mouse.x - vis.minX) <= 44 && mouse.y >= panel.frame.minY && mouse.y <= panel.frame.maxY
-                }
-                if edgePeekAnticipation != nearEdge {
+                let handleTop = panel.frame.maxY - 160
+                let handleBottom = handleTop - 132
+                let zone = MultiMonitorPlacementEngine.evaluateTuckedEdgeCursorZone(
+                    cursor: mouse,
+                    dockedScreenVisibleFrame: vis,
+                    side: side,
+                    flipDetailToLeft: flipDetailToLeft,
+                    handleVerticalRange: min(handleBottom, handleTop)...max(handleBottom, handleTop)
+                )
+                if edgePeekAnticipation != zone.shouldAnticipate {
                     withAnimation(.easeOut(duration: 0.16)) {
-                        edgePeekAnticipation = nearEdge
+                        edgePeekAnticipation = zone.shouldAnticipate
                     }
+                }
+                if zone.shouldUntuck {
+                    untuckFromEdge(fromHover: true)
                 }
             }
             return
@@ -687,11 +939,14 @@ public final class PanelInteractionState: ObservableObject {
         let insideAnyIsland = interactiveRects.contains { rect in
             rect.insetBy(dx: -20, dy: -20).contains(pt)
         }
-        if !insideAnyIsland && cursorCanvasPoint != nil && fixedMotionSnapshotPhase == nil {
+        if insideAnyIsland {
+            autoHideGraceUntil = .distantPast
+        } else if cursorCanvasPoint != nil && fixedMotionSnapshotPhase == nil {
             cursorCanvasPoint = nil
         }
 
         guard !panel.isActivelyDraggingWindow,
+              Date() >= autoHideGraceUntil,
               store.preferences.edgeDockSide != .none,
               store.preferences.autoHideWhenDocked,
               !store.isShowingAddRevision,
@@ -772,12 +1027,28 @@ public final class FloatingGlassPanel: NSPanel {
             let prefix = hasNewOrigin ? "paperpulse.win" : "ccfglass.win"
             let sx = UserDefaults.standard.double(forKey: "\(prefix).x")
             let sy = UserDefaults.standard.double(forKey: "\(prefix).y")
-            let candidateRect = NSRect(origin: NSPoint(x: sx, y: sy), size: Self.canvasSize)
-            let matchedScreen = NSScreen.screens.first(where: { $0.frame.intersects(candidateRect) })?.visibleFrame ?? primaryFrame
-            defaultOrigin = NSPoint(
-                x: sx,
-                y: min(max(matchedScreen.minY - Self.canvasSize.height + 120, sy), matchedScreen.maxY - 80)
+            let savedFlip = UserDefaults.standard.object(forKey: "\(prefix).flipLeft") != nil
+                ? UserDefaults.standard.bool(forKey: "\(prefix).flipLeft")
+                : false
+            let islandRect = MultiMonitorPlacementEngine.visibleMainIslandRectAppKit(
+                windowOrigin: CGPoint(x: sx, y: sy),
+                canvasSize: Self.canvasSize,
+                horizontalPad: PanelInteractionState.horizontalPad,
+                islandWidth: PanelInteractionState.expandedWidth,
+                islandHeight: 656,
+                flipDetailToLeft: savedFlip,
+                isEdgeTucked: false
             )
+            let pairs = PanelInteractionState.connectedMonitorPairs()
+            if let matched = MultiMonitorPlacementEngine.resolveScreen(forVisibleIsland: islandRect, in: pairs.map(\.snapshot)),
+               MultiMonitorPlacementEngine.isIslandClearlyVisible(islandRect: islandRect, on: matched, minimumFraction: 0.80) {
+                defaultOrigin = NSPoint(x: sx, y: sy)
+            } else {
+                defaultOrigin = NSPoint(
+                    x: primaryFrame.minX + 18 - PanelInteractionState.horizontalPad,
+                    y: primaryFrame.maxY - Self.canvasSize.height - 10
+                )
+            }
         } else {
             defaultOrigin = NSPoint(
                 x: primaryFrame.minX + 18,
@@ -824,20 +1095,25 @@ public final class FloatingGlassPanel: NSPanel {
         super.orderOut(sender)
     }
 
-    public func applyPinMode(_ mode: WindowPinMode) {
+    public func applyPinMode(_ mode: WindowPinMode, temporarilyRaisedForSummon: Bool = false) {
         switch mode {
         case .alwaysOnTop:
             self.level = .floating
-            self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             self.orderFrontRegardless()
         case .desktopPinned:
-            let desktopIconLevel = Int(CGWindowLevelForKey(.desktopIconWindow))
-            self.level = NSWindow.Level(rawValue: desktopIconLevel + 1)
-            self.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+            if temporarilyRaisedForSummon {
+                self.level = .floating
+                self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+            } else {
+                let desktopIconLevel = Int(CGWindowLevelForKey(.desktopIconWindow))
+                self.level = NSWindow.Level(rawValue: desktopIconLevel + 1)
+                self.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+            }
             self.orderFrontRegardless()
         case .hotkeyOverlay:
             self.level = .floating
-            self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         }
     }
 

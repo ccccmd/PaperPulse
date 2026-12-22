@@ -9,6 +9,7 @@ public final class StatusBarController: NSObject {
     private let store: CCFDataStore
     private let interactionState: PanelInteractionState
     private weak var panel: FloatingGlassPanel?
+    private weak var lastInvokedMenuScreen: NSScreen?
     private var cancellables: Set<AnyCancellable> = []
 
     public init(store: CCFDataStore, interactionState: PanelInteractionState, panel: FloatingGlassPanel) {
@@ -52,33 +53,71 @@ public final class StatusBarController: NSObject {
             .store(in: &cancellables)
     }
 
+    private func resolveClickedStatusBarScreen(sender: NSStatusBarButton?) -> NSScreen? {
+        NSApp.currentEvent?.window?.screen
+            ?? sender?.window?.screen
+            ?? PanelInteractionState.resolveScreen(forGlobalPoint: NSEvent.mouseLocation)
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+    }
+
+    private func targetMenuScreen() -> NSScreen? {
+        if let last = lastInvokedMenuScreen,
+           NSScreen.screens.contains(where: { $0 == last }) {
+            return last
+        }
+        return PanelInteractionState.resolveScreen(forGlobalPoint: NSEvent.mouseLocation)
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+    }
+
     @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {
         if store.isShowingDomainPopover {
             interactionState.dismissDomainPopoverAnimated()
         }
+        let clickedScreen = resolveClickedStatusBarScreen(sender: sender)
+        lastInvokedMenuScreen = clickedScreen
+
         let event = NSApp.currentEvent
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
-            let menu = buildControlMenu()
+            let menu = buildControlMenu(forScreen: clickedScreen)
             statusItem.menu = menu
             statusItem.button?.performClick(nil)
             statusItem.menu = nil
         } else {
-            interactionState.toggleVisibilityFromShortcutOrMenuBar()
+            interactionState.toggleVisibilityFromShortcutOrMenuBar(onScreen: clickedScreen)
         }
     }
 
     public func presentPanelContextMenu(with event: NSEvent) {
         guard let panel, let contentView = panel.contentView else { return }
-        let menu = buildControlMenu()
+        let clickedScreen = event.window?.screen
+            ?? PanelInteractionState.resolveScreen(forGlobalPoint: NSEvent.mouseLocation)
+        lastInvokedMenuScreen = clickedScreen
+        let menu = buildControlMenu(forScreen: clickedScreen)
         NSMenu.popUpContextMenu(menu, with: event, for: contentView)
     }
 
-    private func buildControlMenu() -> NSMenu {
+    private func buildControlMenu(forScreen screen: NSScreen?) -> NSMenu {
         let menu = NSMenu()
 
-        let isHiddenOrTucked = !(panel?.isVisible ?? false) || interactionState.isEdgeTucked
+        let decision = interactionState.summonDecision(forTargetScreen: screen)
+        let visTitle: String = {
+            switch decision {
+            case .hideToMenuBar:
+                return "隐藏至顶部状态栏 (⌘⇧D)"
+            case .summonToScreen(_, let shouldRelocate, _):
+                if (panel?.isVisible ?? false) && !interactionState.isEdgeTucked && shouldRelocate {
+                    return "移至当前屏幕并显示 (⌘⇧D)"
+                }
+                return "显示 PaperPulse 悬浮面板 (⌘⇧D)"
+            case .none:
+                let isHiddenOrTucked = !(panel?.isVisible ?? false) || interactionState.isEdgeTucked
+                return isHiddenOrTucked ? "显示 PaperPulse 悬浮面板 (⌘⇧D)" : "隐藏至顶部状态栏 (⌘⇧D)"
+            }
+        }()
         let visItem = NSMenuItem(
-            title: isHiddenOrTucked ? "显示 PaperPulse 悬浮面板 (⌘⇧D)" : "隐藏至顶部状态栏 (⌘⇧D)",
+            title: visTitle,
             action: #selector(toggleVisibilityAction),
             keyEquivalent: ""
         )
@@ -100,6 +139,15 @@ public final class StatusBarController: NSObject {
         )
         widthItem.target = self
         menu.addItem(widthItem)
+
+        let calendarItem = NSMenuItem(
+            title: "📅 学术脉搏日历（关注会议 & 投稿记录）",
+            action: #selector(toggleCalendarViewAction),
+            keyEquivalent: ""
+        )
+        calendarItem.target = self
+        calendarItem.state = store.isShowingCalendarView ? .on : .off
+        menu.addItem(calendarItem)
 
         menu.addItem(.separator())
 
@@ -168,34 +216,49 @@ public final class StatusBarController: NSObject {
     }
 
     @objc private func toggleVisibilityAction() {
-        interactionState.toggleVisibilityFromShortcutOrMenuBar()
+        interactionState.toggleVisibilityFromShortcutOrMenuBar(onScreen: targetMenuScreen())
     }
 
     @objc private func toggleEdgeTuckAction() {
+        let screen = targetMenuScreen()
         if interactionState.isEdgeTucked {
             panel?.orderFrontRegardless()
-            interactionState.untuckFromEdge()
+            interactionState.untuckFromEdge(onScreen: screen)
         } else {
             panel?.orderFrontRegardless()
-            interactionState.snapToNearestEdgeAndTuck()
+            interactionState.snapToNearestEdgeAndTuck(onScreen: screen)
         }
     }
 
     @objc private func toggleExpandWidthAction() {
-        interactionState.showPanelFromMenuBarOrHotkey()
+        let screen = targetMenuScreen()
+        interactionState.showPanelFromMenuBarOrHotkey(onScreen: screen)
         store.isShowingDomainPopover = false
         store.isExpanded.toggle()
         if store.isExpanded {
-            interactionState.ensureExpandedIslandWithinScreenBounds()
+            interactionState.ensureExpandedIslandWithinScreenBounds(onScreen: screen)
+        }
+    }
+
+    @objc private func toggleCalendarViewAction() {
+        let screen = targetMenuScreen()
+        interactionState.showPanelFromMenuBarOrHotkey(onScreen: screen)
+        store.toggleCalendarView()
+        if store.isExpanded {
+            interactionState.ensureExpandedIslandWithinScreenBounds(onScreen: screen)
         }
     }
 
     @objc private func snapLeftAction() {
-        interactionState.snapToEdge(.left, animated: true)
+        let screen = targetMenuScreen()
+        interactionState.showPanelFromMenuBarOrHotkey(onScreen: screen, flashLocatorPulse: false)
+        interactionState.snapToEdge(.left, onScreen: screen, animated: true)
     }
 
     @objc private func snapRightAction() {
-        interactionState.snapToEdge(.right, animated: true)
+        let screen = targetMenuScreen()
+        interactionState.showPanelFromMenuBarOrHotkey(onScreen: screen, flashLocatorPulse: false)
+        interactionState.snapToEdge(.right, onScreen: screen, animated: true)
     }
 
     @objc private func toggleAutoHideDockedAction() {
@@ -219,14 +282,16 @@ public final class StatusBarController: NSObject {
     }
 
     @objc private func addRevisionAction() {
-        interactionState.showPanelFromMenuBarOrHotkey()
+        let screen = targetMenuScreen()
+        interactionState.showPanelFromMenuBarOrHotkey(onScreen: screen)
         store.openQuickAddRevision()
+        interactionState.ensureExpandedIslandWithinScreenBounds(onScreen: screen)
     }
 
     @objc private func exportWatchlistICSAction() {
         let targets = store.allWatchedAndPersonalTargets
         guard !targets.isEmpty else {
-            interactionState.showPanelFromMenuBarOrHotkey()
+            interactionState.showPanelFromMenuBarOrHotkey(onScreen: targetMenuScreen())
             store.showToast("请先收藏至少一个有截止日期的会议/特刊或建立在研工作")
             return
         }
@@ -242,11 +307,13 @@ public final class StatusBarController: NSObject {
     }
 
     @objc private func openSettingsAction() {
-        interactionState.showPanelFromMenuBarOrHotkey()
+        let screen = targetMenuScreen()
+        interactionState.showPanelFromMenuBarOrHotkey(onScreen: screen)
         store.isExpanded = true
         store.isShowingDomainPopover = false
         store.isShowingAddRevision = false
         store.isShowingSettings = true
+        interactionState.ensureExpandedIslandWithinScreenBounds(onScreen: screen)
     }
 
     @objc private func quitAction() {

@@ -39,7 +39,7 @@
 - **双岛独立悬浮玻璃 + 100% 空白穿透**：macOS 端基于透明无边框 `NSPanel` 与 `NSVisualEffectView(.hudWindow, .behindWindow)`，Windows 端基于透明分层 `WPF Window` + `Win32 WS_EX_TOOLWINDOW` 烟熏黑曜石毛玻璃双岛；两卡间隙与周围透明区域**完全穿透鼠标点击与滚动**，写代码、看论文零遮挡，且不污染 `Alt + Tab` 任务切换栏。
 - **实时心电示波脉冲 & 光标追随玻璃切边折射（Cursor-Tracked Specular Rim）**：顶栏徽标搭载实时荧光扫描的心电图（ECG）示波器（常态舒缓翡翠脉冲、`≤7天` 临期珊瑚红预警、冲刺舱高频琥珀金节律）；鼠标划过面板时，`1px` 毛玻璃切边与表层箔光实时跟随光标角度产生细腻的光学折射流动；隐藏至顶部状态栏或系统托盘时自动 **0% CPU/GPU 功耗休眠**，并支持偏好设置一键开关与系统「减少动态效果」自动适配。
 - **三段式详情卡交响编排 + 录用流光礼花 & 冲刺舱点火扫光**：双端统一采用无回弹 `Ease-Out-Quint / Expo` 物理曲线——呼出详情卡时依次呈现微缩放滑出 ➔ 大号倒计时微散焦凝结与**里程表数字滚轮翻牌** ➔ 历年柱状图错峰生长与激光游标牵引的录用率折线一笔绘出；开启冲刺舱或完成 `5/5` 投稿自检时掠过 `360°` 边框充能彗星扫光；记录**「🎉 论文正式录用（Accepted）」**时绽放 60fps 翡翠绿 + CCF-A 鎏金 3D 翻飞微粒礼花。
-- **自由拖拽、跨中线零跳变镜像 & 左右屏幕磁吸贴边**：按住面板任意非输入空白处即可拖动（越过屏幕中线时自动零像素跳变镜像切换详情卡弹出朝向，兼容多显示器与 Windows 高分屏 DPI 缩放）；拖近屏幕左/右边缘 `46px` 自动平滑磁吸贴边，并可缩回屏幕边缘化为 **`17px` 预感知呼吸玻璃感应条**（鼠标移近边缘先微探预感知，移入即自动丝滑滑出）。
+- **自由拖拽、跨中线零跳变镜像、多显示器跨屏召唤 & 左右屏幕磁吸贴边**：按住面板任意非输入空白处即可拖动（越过屏幕中线时自动零像素跳变镜像切换详情卡弹出朝向，严格以可见玻璃主岛而非透明外框归属显示器，兼容多显示器混合 DPI 与窄竖屏/Sidecar）；在多屏幕场景下点击**任意一块屏幕的顶部菜单栏图标**（或按 `⌘⇧D` / `Ctrl+Shift+D`），若面板当前位于其他显示器、已隐藏、已缩回侧边、被常规窗口遮挡（桌面置底模式）或外接屏已拔出，均会**自动就地迁移并置顶唤出至当前点击的屏幕**（外接显示器热插拔与分辨率变更时自动坐标自愈）；靠近屏幕左/右边缘 `46px` 自动平滑磁吸贴边，并可缩回屏幕边缘化为 **`17px` 预感知呼吸玻璃感应条**（双侧内缝限幅，杜绝相邻屏幕鼠标误触）。
 - **三种桌面驻留模式 + 状态栏/系统托盘常驻**：支持「全局悬浮置顶」「钉在桌面底层（`kCGDesktopIconWindowLevel` / `HWND_BOTTOM`，写代码不挡窗口）」与「仅全局快捷键/托盘唤出」，顶部菜单栏（macOS）或右下角系统托盘（Windows）实时显示最近目标倒计时。
 
 ### 2. 全学科均衡无偏见的 CCF 会议与核心期刊特刊追踪
@@ -93,7 +93,7 @@ Start-Process ./dist/win-x64/PaperPulse.exe
 
 | macOS 操作 | Windows 操作 | 功能说明 |
 | :--- | :--- | :--- |
-| **`⌘⇧D`**（全局） | **`Ctrl + Shift + D`**（全局） | 随时从任何应用中**显示 / 隐藏** `PaperPulse` 悬浮毛玻璃面板 |
+| **`⌘⇧D`**（全局） | **`Ctrl + Shift + D`**（全局） | 随时将 `PaperPulse` **跨屏召唤至当前光标所在屏幕**（已在当前屏幕最前时则隐藏） |
 | **`⌘F`**（面板内） | **`Ctrl + F`**（面板内） | 展开并聚焦顶部搜索与一句话命令输入框 |
 | **`Esc`** | **`Esc`** | 依次关闭弹窗 / 学科抽屉 / 清空搜索词 / 取消固定详情卡 / 退出月历回列表 / 隐藏至状态栏或托盘 |
 | **顶栏 `📅` 月历按钮** | **顶栏 `📅` 月历按钮** | 一键切换**学术脉搏月历**（同屏或分轨查看关注会议四阶段与个人投稿记录） |
@@ -132,12 +132,12 @@ PaperPulse/
 │   │   ├── Models/ & Services/         # 时区引擎、防碰撞录用率映射、转投接力、PDFKit 监测与 EventKit/ICS 服务
 │   │   └── Resources/                  # 双端共享离线种子库 (391 会议 + 323 录用率 + 149 期刊 + 全学科特刊)
 │   ├── PaperPulse/                     # 透明穿透 NSPanel、磁吸贴边、毛玻璃双岛视图与顶部状态栏控制器
-│   └── PaperPulseTestRunner/           # macOS 37 项核心与日历/动效物理测试套件
+│   └── PaperPulseTestRunner/           # macOS 43 项核心、多屏几何与日历/动效物理测试套件
 ├── windows/                            # Windows 10/11 原生实现 (.NET 8 + WPF + Win32)
 │   ├── PaperPulse.sln                  # Visual Studio / dotnet 解决方案
 │   ├── PaperPulse.Core/                # 跨平台核心业务引擎（直接内嵌同源 Resources/*.json 资源）
 │   ├── PaperPulse.Windows/             # WPF 透明分层悬浮双岛、Win32 热键/置底/DPI 互操作、系统托盘与 2x 分享卡渲染
-│   ├── PaperPulse.Tests/               # Windows 62 项核心断言自动化测试套件
+│   ├── PaperPulse.Tests/               # Windows 68 项核心与多屏几何断言自动化测试套件
 │   └── scripts/
 │       ├── build_windows.ps1           # Windows 一键编译、测试、窗口几何自检、快照渲染与单文件 .exe 打包脚本
 │       └── generate_icon.py            # Windows 多分辨率 AppIcon.ico 心电脉搏图标生成脚本
@@ -148,13 +148,13 @@ PaperPulse/
 ### 运行双平台自动化测试
 
 ```bash
-# macOS 端：37 项核心、学术日历与动效物理测试 + 12 项窗口几何与菜单命中自检
+# macOS 端：43 项核心、多显示器召唤/热插拔、学术日历与动效物理测试 + 16 项窗口几何与自愈自检
 swift run PaperPulseTestRunner
 ./dist/PaperPulse.app/Contents/MacOS/PaperPulse --verify-window-mechanics
 ```
 
 ```powershell
-# Windows 端：62 项核心、学术日历与动效物理断言 + 8 项 WPF 窗口跨中线零跳变/磁吸贴边/缩回几何自检
+# Windows 端：68 项核心、多显示器召唤/热插拔、学术日历与动效物理断言 + 11 项 WPF 窗口几何与自愈自检
 dotnet run --project windows/PaperPulse.Tests -c Release
 ./dist/win-x64/PaperPulse.exe --verify-window-mechanics
 ```

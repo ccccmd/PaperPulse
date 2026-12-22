@@ -9,7 +9,12 @@ namespace PaperPulse.Windows
 {
     public partial class App : Application
     {
+        private const string SingleInstanceMutexName = @"Local\PaperPulse.DesktopWidget.SingleInstance";
+        private const string SecondInstanceSummonEventName = @"Local\PaperPulse.DesktopWidget.SummonEvent";
+
         private Mutex? _singleInstanceMutex;
+        private EventWaitHandle? _summonEvent;
+        private RegisteredWaitHandle? _summonWaitRegistration;
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -33,10 +38,19 @@ namespace PaperPulse.Windows
                 return;
             }
 
-            // 3. Normal Desktop Widget Launch (single-instance guard)
-            _singleInstanceMutex = new Mutex(true, @"Local\PaperPulse.DesktopWidget.SingleInstance", out var isNewInstance);
+            // 3. Normal Desktop Widget Launch (single-instance guard + cross-instance summon to active cursor monitor!)
+            _singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out var isNewInstance);
             if (!isNewInstance)
             {
+                try
+                {
+                    using var existingEvent = EventWaitHandle.OpenExisting(SecondInstanceSummonEventName);
+                    existingEvent.Set();
+                }
+                catch
+                {
+                    // Ignore if primary instance is still initializing
+                }
                 Shutdown(0);
                 return;
             }
@@ -45,6 +59,14 @@ namespace PaperPulse.Windows
             var store = new PaperPulseStore(dataService);
             var mainWindow = new MainWindow(store, dataService, headlessMode: false);
             MainWindow = mainWindow;
+
+            _summonEvent = new EventWaitHandle(false, EventResetMode.AutoReset, SecondInstanceSummonEventName);
+            _summonWaitRegistration = ThreadPool.RegisterWaitForSingleObject(
+                _summonEvent,
+                (_, _) => Dispatcher.InvokeAsync(() => mainWindow.SummonWindowToCursorScreen()),
+                null,
+                -1,
+                executeOnlyOnce: false);
 
             if (store.Preferences.WindowPinMode == WindowPinMode.HotkeyOverlay)
             {
@@ -65,6 +87,8 @@ namespace PaperPulse.Windows
         {
             try
             {
+                _summonWaitRegistration?.Unregister(null);
+                _summonEvent?.Dispose();
                 _singleInstanceMutex?.ReleaseMutex();
                 _singleInstanceMutex?.Dispose();
             }

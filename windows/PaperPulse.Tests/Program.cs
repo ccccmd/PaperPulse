@@ -490,6 +490,85 @@ namespace PaperPulse.Tests
                 Expect(snapWatchedOnly.WatchedMonthCount == 4 && snapWatchedOnly.PersonalMonthCount == 0 &&
                        snapPersonalOnly.WatchedMonthCount == 0 && snapPersonalOnly.PersonalMonthCount == 3,
                     "Calendar scope filter must cleanly isolate Watched Conferences (4) vs Personal Submissions (3)");
+
+                // 5. Multi-Monitor Tray/Hotkey Summon, 58px Rail Seam Ownership, Desktop-Pin Elevation & Unplug Self-Healing
+                var monA = new MonitorBoundsSnapshot
+                {
+                    Id = "mon-laptop",
+                    IsPrimary = true,
+                    FullFrame = new ScreenRect2D(0, 0, 1920, 1080),
+                    WorkArea = new ScreenRect2D(0, 0, 1920, 1032)
+                };
+                var monB = new MonitorBoundsSnapshot
+                {
+                    Id = "mon-ext4k",
+                    IsPrimary = false,
+                    FullFrame = new ScreenRect2D(1920, 0, 2560, 1440),
+                    WorkArea = new ScreenRect2D(1920, 0, 2560, 1392)
+                };
+                var monUpper = new MonitorBoundsSnapshot
+                {
+                    Id = "mon-upper",
+                    IsPrimary = false,
+                    FullFrame = new ScreenRect2D(0, -1080, 1920, 1080),
+                    WorkArea = new ScreenRect2D(0, -1080, 1920, 1032)
+                };
+                var multiScreens = new[] { monA, monB, monUpper };
+
+                var trayEdgeClickB = MultiMonitorPlacementEngine.ResolveScreenForPoint(3200, 1440, multiScreens);
+                var upperTraySeamClick = MultiMonitorPlacementEngine.ResolveScreenForPoint(800, 0, multiScreens);
+                Expect(trayEdgeClickB?.Id == "mon-ext4k" && upperTraySeamClick?.Id == "mon-upper",
+                    "Bottom-edge Fitts tray click & vertical monitor seam click must resolve to exact clicked monitor");
+
+                // 58px collapsed rail at x=[1930, 1988] on monB while 700px outer transparent canvas center (1304+350=1654) is still on monA
+                var railOnSeam = MultiMonitorPlacementEngine.VisibleMainIslandRectWpf(
+                    1304, 120, 700, 700, 16, 16, 58, 562, flipDetailToLeft: true, isEdgeTucked: false);
+                var railScreen = MultiMonitorPlacementEngine.ResolveScreenForVisibleIsland(railOnSeam, multiScreens);
+                Expect(Math.Abs(railOnSeam.Left - 1930) < 0.1 && railScreen?.Id == "mon-ext4k",
+                    "58px collapsed rail inside 700px transparent canvas must resolve to mon-ext4k by visible island rather than outer canvas center");
+
+                // Clicking Tray/Hotkey while cursor is on Monitor B and panel is visible on Monitor A must summon & relocate to Monitor B (NOT hide!)
+                var islandOnA = new ScreenRect2D(20, 80, 332, 656);
+                var crossDec = MultiMonitorPlacementEngine.DecideSummonOrHide(
+                    isWindowVisible: true,
+                    isEdgeTucked: false,
+                    pinMode: WindowPinMode.AlwaysOnTop,
+                    isTemporarilyRaisedAboveWindows: false,
+                    currentIslandRect: islandOnA,
+                    targetScreen: monB);
+                Expect(!crossDec.ShouldHide && crossDec.ShouldRelocate && crossDec.TargetScreenId == "mon-ext4k",
+                    "Tray/Hotkey summon on Display B while panel is on Display A must relocate to Display B instead of hiding");
+
+                var relocatedB = MultiMonitorPlacementEngine.ComputeSafeWindowOriginWpf(
+                    4, 64, monA, monB, 700, 700, 16, 16, 4, 332, 656,
+                    hasOpenDetailCard: false, detailCardTotalSpan: 328, EdgeDockSide.Right, currentFlipDetailToLeft: false);
+                var islandAfterRelocB = MultiMonitorPlacementEngine.VisibleMainIslandRectWpf(
+                    relocatedB.Left, relocatedB.Top, 700, 700, 16, 16, 332, 656, relocatedB.FlipDetailToLeft, isEdgeTucked: false);
+                var secondClickB = MultiMonitorPlacementEngine.DecideSummonOrHide(
+                    isWindowVisible: true,
+                    isEdgeTucked: false,
+                    pinMode: WindowPinMode.AlwaysOnTop,
+                    isTemporarilyRaisedAboveWindows: false,
+                    currentIslandRect: islandAfterRelocB,
+                    targetScreen: monB);
+                Expect(MultiMonitorPlacementEngine.IsIslandClearlyVisible(islandAfterRelocB, monB, 0.99) && secondClickB.ShouldHide,
+                    "Relocated island must fit 100% inside Display B WorkArea and hide cleanly on second same-screen click");
+
+                // DesktopPinned buried window elevates on first summon, hides on second summon
+                var pinFirst = MultiMonitorPlacementEngine.DecideSummonOrHide(
+                    true, false, WindowPinMode.DesktopPinned, isTemporarilyRaisedAboveWindows: false, islandAfterRelocB, monB);
+                var pinSecond = MultiMonitorPlacementEngine.DecideSummonOrHide(
+                    true, false, WindowPinMode.DesktopPinned, isTemporarilyRaisedAboveWindows: true, islandAfterRelocB, monB);
+                Expect(!pinFirst.ShouldHide && pinFirst.ShouldRaiseAboveWindows && pinSecond.ShouldHide,
+                    "DesktopPinned buried window must raise above covering windows on first summon instead of hiding");
+
+                // Multi-monitor internal seam protection: cursor deep on Monitor B must never falsely untuck handle on Monitor A's right seam
+                var seamNoise = MultiMonitorPlacementEngine.EvaluateTuckedEdgeCursorZone(
+                    2450, 360, monA.WorkArea, EdgeDockSide.Right, flipDetailToLeft: true, handleTop: 300, handleBottom: 432);
+                var seamHit = MultiMonitorPlacementEngine.EvaluateTuckedEdgeCursorZone(
+                    1916, 360, monA.WorkArea, EdgeDockSide.Right, flipDetailToLeft: true, handleTop: 300, handleBottom: 432);
+                Expect(!seamNoise.ShouldAnticipate && !seamNoise.ShouldUntuck && seamHit.ShouldAnticipate && seamHit.ShouldUntuck,
+                    "Multi-monitor internal seam bounds must prevent adjacent-monitor cursor movement from falsely untucking edge handle");
             }
             finally
             {

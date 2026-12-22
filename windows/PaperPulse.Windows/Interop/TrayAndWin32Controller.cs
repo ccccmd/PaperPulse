@@ -12,6 +12,8 @@ namespace PaperPulse.Windows.Interop
 {
     public sealed class TrayAndWin32Controller : IDisposable
     {
+        private const int WmDisplayChange = 0x007E;
+        private const int WmDpiChanged = 0x02E0;
         private const int WmHotkey = 0x0312;
         private const int HotkeyId = 0x5050; // 'PP'
         private const uint ModControl = 0x0002;
@@ -46,32 +48,45 @@ namespace PaperPulse.Windows.Interop
         private readonly Window _window;
         private readonly PaperPulseStore _store;
         private readonly Action _onToggleVisibility;
+        private readonly Action _onSummonToCursorScreen;
+        private readonly Func<string> _queryVisibilityMenuTitle;
         private readonly Action _onToggleEdgeTuck;
         private readonly Action _onToggleExpandWidth;
         private readonly Action<EdgeDockSide> _onSnapEdge;
         private readonly Action _onExportWatchlistIcs;
+        private readonly Action _onDisplayTopologyChanged;
+        private readonly Action _onRequestRebuild;
 
         private IntPtr _hwnd = IntPtr.Zero;
         private HwndSource? _hwndSource;
         private WinForms.NotifyIcon? _notifyIcon;
         private bool _hotkeyRegistered;
+        private bool _displayEventsAttached;
 
         public TrayAndWin32Controller(
             Window window,
             PaperPulseStore store,
             Action onToggleVisibility,
+            Action onSummonToCursorScreen,
+            Func<string> queryVisibilityMenuTitle,
             Action onToggleEdgeTuck,
             Action onToggleExpandWidth,
             Action<EdgeDockSide> onSnapEdge,
-            Action onExportWatchlistIcs)
+            Action onExportWatchlistIcs,
+            Action onDisplayTopologyChanged,
+            Action onRequestRebuild)
         {
             _window = window;
             _store = store;
             _onToggleVisibility = onToggleVisibility;
+            _onSummonToCursorScreen = onSummonToCursorScreen;
+            _queryVisibilityMenuTitle = queryVisibilityMenuTitle;
             _onToggleEdgeTuck = onToggleEdgeTuck;
             _onToggleExpandWidth = onToggleExpandWidth;
             _onSnapEdge = onSnapEdge;
             _onExportWatchlistIcs = onExportWatchlistIcs;
+            _onDisplayTopologyChanged = onDisplayTopologyChanged;
+            _onRequestRebuild = onRequestRebuild;
         }
 
         public void Initialize(bool enableSystemTrayAndHotKey = true)
@@ -91,9 +106,17 @@ namespace PaperPulse.Windows.Interop
             // Register system-wide Ctrl+Shift+D global hotkey (zero admin/UAC prompt)
             _hotkeyRegistered = RegisterHotKey(_hwnd, HotkeyId, ModControl | ModShift, VkD);
 
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnSystemDisplaySettingsChanged;
+            _displayEventsAttached = true;
+
             InitializeNotifyIcon();
             _store.SystemNotificationRequested += ShowBalloonNotification;
             _store.PropertyChanged += (_, _) => UpdateTrayTooltip();
+        }
+
+        private void OnSystemDisplaySettingsChanged(object? sender, EventArgs e)
+        {
+            _window.Dispatcher.InvokeAsync(_onDisplayTopologyChanged);
         }
 
         private void InitializeNotifyIcon()
@@ -162,15 +185,17 @@ namespace PaperPulse.Windows.Interop
         {
             menu.Items.Clear();
 
-            var visTitle = !_window.IsVisible
-                ? "显示 PaperPulse 悬浮面板 (Ctrl+Shift+D)"
-                : "隐藏至系统托盘 (Ctrl+Shift+D)";
+            var visTitle = _queryVisibilityMenuTitle();
             menu.Items.Add(visTitle, null, (_, _) => _window.Dispatcher.Invoke(_onToggleVisibility));
 
             menu.Items.Add("缩回 / 展开屏幕侧边感应条", null, (_, _) => _window.Dispatcher.Invoke(_onToggleEdgeTuck));
 
             var widthTitle = _store.IsExpanded ? "收起为微缩环形窄胶囊" : "展开完整侧边栏";
-            menu.Items.Add(widthTitle, null, (_, _) => _window.Dispatcher.Invoke(_onToggleExpandWidth));
+            menu.Items.Add(widthTitle, null, (_, _) => _window.Dispatcher.Invoke(() =>
+            {
+                _onSummonToCursorScreen();
+                _onToggleExpandWidth();
+            }));
 
             var calItem = new WinForms.ToolStripMenuItem("📅 学术脉搏日历（关注会议 & 投稿记录）")
             {
@@ -178,25 +203,34 @@ namespace PaperPulse.Windows.Interop
             };
             calItem.Click += (_, _) => _window.Dispatcher.Invoke(() =>
             {
-                if (!_window.IsVisible) _onToggleVisibility();
+                _onSummonToCursorScreen();
                 _store.ToggleCalendarView();
+                _onRequestRebuild();
             });
             menu.Items.Add(calItem);
 
             menu.Items.Add(new WinForms.ToolStripSeparator());
 
-            var leftItem = new WinForms.ToolStripMenuItem("⇤ 吸附到屏幕左侧边缘")
+            var leftItem = new WinForms.ToolStripMenuItem("⇤ 吸附到当前屏幕左侧边缘")
             {
                 Checked = _store.Preferences.EdgeDockSide == EdgeDockSide.Left
             };
-            leftItem.Click += (_, _) => _window.Dispatcher.Invoke(() => _onSnapEdge(EdgeDockSide.Left));
+            leftItem.Click += (_, _) => _window.Dispatcher.Invoke(() =>
+            {
+                _onSummonToCursorScreen();
+                _onSnapEdge(EdgeDockSide.Left);
+            });
             menu.Items.Add(leftItem);
 
-            var rightItem = new WinForms.ToolStripMenuItem("⇥ 吸附到屏幕右侧边缘")
+            var rightItem = new WinForms.ToolStripMenuItem("⇥ 吸附到当前屏幕右侧边缘")
             {
                 Checked = _store.Preferences.EdgeDockSide == EdgeDockSide.Right
             };
-            rightItem.Click += (_, _) => _window.Dispatcher.Invoke(() => _onSnapEdge(EdgeDockSide.Right));
+            rightItem.Click += (_, _) => _window.Dispatcher.Invoke(() =>
+            {
+                _onSummonToCursorScreen();
+                _onSnapEdge(EdgeDockSide.Right);
+            });
             menu.Items.Add(rightItem);
 
             var autoHideItem = new WinForms.ToolStripMenuItem("贴边时鼠标离开自动缩回边缘")
@@ -241,8 +275,9 @@ namespace PaperPulse.Windows.Interop
             menu.Items.Add("新建科研工作 / 记录投稿历程...", null, (_, _) =>
                 _window.Dispatcher.Invoke(() =>
                 {
-                    if (!_window.IsVisible) _window.Show();
+                    _onSummonToCursorScreen();
                     _store.OpenQuickAddRevision();
+                    _onRequestRebuild();
                 }));
 
             menu.Items.Add("导出全部关注节点日历 (.ics)...", null, (_, _) =>
@@ -251,10 +286,11 @@ namespace PaperPulse.Windows.Interop
             menu.Items.Add("偏好设置与学科筛选...", null, (_, _) =>
                 _window.Dispatcher.Invoke(() =>
                 {
-                    if (!_window.IsVisible) _window.Show();
+                    _onSummonToCursorScreen();
                     _store.IsExpanded = true;
                     _store.IsShowingAddRevision = false;
                     _store.IsShowingSettings = true;
+                    _onRequestRebuild();
                 }));
 
             menu.Items.Add(new WinForms.ToolStripSeparator());
@@ -263,7 +299,7 @@ namespace PaperPulse.Windows.Interop
                 _window.Dispatcher.Invoke(() => Application.Current.Shutdown()));
         }
 
-        public void ApplyPinMode(WindowPinMode mode)
+        public void ApplyPinMode(WindowPinMode mode, bool temporarilyRaisedForSummon = false)
         {
             if (_hwnd == IntPtr.Zero) return;
             switch (mode)
@@ -273,12 +309,21 @@ namespace PaperPulse.Windows.Interop
                     SetWindowPos(_hwnd, HwndTopmost, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpNoactivate);
                     break;
                 case WindowPinMode.DesktopPinned:
-                    _window.Topmost = false;
-                    SetWindowPos(_hwnd, HwndNoTopmost, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpNoactivate);
-                    SetWindowPos(_hwnd, HwndBottom, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpNoactivate);
+                    if (temporarilyRaisedForSummon)
+                    {
+                        _window.Topmost = true;
+                        SetWindowPos(_hwnd, HwndTopmost, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpNoactivate);
+                    }
+                    else
+                    {
+                        _window.Topmost = false;
+                        SetWindowPos(_hwnd, HwndNoTopmost, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpNoactivate);
+                        SetWindowPos(_hwnd, HwndBottom, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpNoactivate);
+                    }
                     break;
                 case WindowPinMode.HotkeyOverlay:
                     _window.Topmost = true;
+                    SetWindowPos(_hwnd, HwndTopmost, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpNoactivate);
                     break;
             }
         }
@@ -306,37 +351,43 @@ namespace PaperPulse.Windows.Interop
             _notifyIcon.Text = TruncateTrayText($"PaperPulse · {_store.TraySummaryText}");
         }
 
-        /// <summary>
-        /// Returns DPI-aware WPF logical working area (in DIPs) for the monitor containing or nearest to windowRectDip,
-        /// plus current cursor position in WPF DIPs.
-        /// </summary>
-        public (Rect WorkAreaDip, Point CursorDip, bool IsMultiMonitorCloneLikely) QueryScreenMetrics(Rect windowRectDip)
+        public (double ScaleX, double ScaleY) GetReliableDpiScale()
         {
-            var dpiScaleX = 1.0;
-            var dpiScaleY = 1.0;
-            if (PresentationSource.FromVisual(_window)?.CompositionTarget is { } target)
+            if (PresentationSource.FromVisual(_window)?.CompositionTarget is { } target &&
+                target.TransformToDevice.M11 > 0.1 && target.TransformToDevice.M22 > 0.1)
             {
-                dpiScaleX = target.TransformToDevice.M11;
-                dpiScaleY = target.TransformToDevice.M22;
+                return (target.TransformToDevice.M11, target.TransformToDevice.M22);
             }
 
-            var centerPx = new Drawing.Point(
-                (int)Math.Round((windowRectDip.Left + windowRectDip.Width * 0.5) * dpiScaleX),
-                (int)Math.Round((windowRectDip.Top + windowRectDip.Height * 0.5) * dpiScaleY));
+            var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(_window);
+            var sx = dpi.DpiScaleX > 0.1 ? dpi.DpiScaleX : 1.0;
+            var sy = dpi.DpiScaleY > 0.1 ? dpi.DpiScaleY : 1.0;
+            return (sx, sy);
+        }
 
-            var screen = WinForms.Screen.FromPoint(centerPx);
-            var wa = screen.WorkingArea;
-            var workDip = new Rect(
-                wa.Left / dpiScaleX,
-                wa.Top / dpiScaleY,
-                wa.Width / dpiScaleX,
-                wa.Height / dpiScaleY);
+        public (System.Collections.Generic.List<MonitorBoundsSnapshot> Monitors, Point CursorDip, bool IsMirrored) QueryAllMonitorsDip()
+        {
+            var (dpiScaleX, dpiScaleY) = GetReliableDpiScale();
+            var allScreens = WinForms.Screen.AllScreens;
+            var list = new System.Collections.Generic.List<MonitorBoundsSnapshot>(allScreens.Length);
+
+            for (var i = 0; i < allScreens.Length; i++)
+            {
+                var sc = allScreens[i];
+                var b = sc.Bounds;
+                var wa = sc.WorkingArea;
+                list.Add(new MonitorBoundsSnapshot
+                {
+                    Id = string.IsNullOrWhiteSpace(sc.DeviceName) ? $"display-{i}" : sc.DeviceName,
+                    IsPrimary = sc.Primary,
+                    FullFrame = new ScreenRect2D(b.Left / dpiScaleX, b.Top / dpiScaleY, b.Width / dpiScaleX, b.Height / dpiScaleY),
+                    WorkArea = new ScreenRect2D(wa.Left / dpiScaleX, wa.Top / dpiScaleY, wa.Width / dpiScaleX, wa.Height / dpiScaleY)
+                });
+            }
 
             var curPx = WinForms.Cursor.Position;
             var curDip = new Point(curPx.X / dpiScaleX, curPx.Y / dpiScaleY);
 
-            // Detect screen mirroring (two displays sharing identical bounds origin)
-            var allScreens = WinForms.Screen.AllScreens;
             var mirrored = false;
             for (var i = 0; i < allScreens.Length; i++)
             {
@@ -350,7 +401,23 @@ namespace PaperPulse.Windows.Interop
                 }
             }
 
-            return (workDip, curDip, mirrored);
+            return (list, curDip, mirrored);
+        }
+
+        /// <summary>
+        /// Returns DPI-aware WPF logical working area (in DIPs) for the monitor containing or nearest to visibleIslandDip,
+        /// plus current cursor position in WPF DIPs.
+        /// </summary>
+        public (Rect WorkAreaDip, Point CursorDip, bool IsMultiMonitorCloneLikely) QueryScreenMetrics(ScreenRect2D visibleIslandDip)
+        {
+            var (monitors, curDip, mirrored) = QueryAllMonitorsDip();
+            var matched = MultiMonitorPlacementEngine.ResolveScreenForVisibleIsland(visibleIslandDip, monitors);
+            if (matched != null)
+            {
+                var wa = matched.WorkArea;
+                return (new Rect(wa.Left, wa.Top, wa.Width, wa.Height), curDip, mirrored);
+            }
+            return (SystemParameters.WorkArea, curDip, mirrored);
         }
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -360,6 +427,10 @@ namespace PaperPulse.Windows.Interop
                 handled = true;
                 _onToggleVisibility();
             }
+            else if (msg == WmDisplayChange || msg == WmDpiChanged)
+            {
+                _window.Dispatcher.InvokeAsync(_onDisplayTopologyChanged);
+            }
             return IntPtr.Zero;
         }
 
@@ -368,6 +439,11 @@ namespace PaperPulse.Windows.Interop
 
         public void Dispose()
         {
+            if (_displayEventsAttached)
+            {
+                Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnSystemDisplaySettingsChanged;
+                _displayEventsAttached = false;
+            }
             if (_hotkeyRegistered && _hwnd != IntPtr.Zero)
             {
                 UnregisterHotKey(_hwnd, HotkeyId);
