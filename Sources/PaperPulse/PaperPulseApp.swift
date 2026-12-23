@@ -24,6 +24,7 @@ final class PaperPulseAppDelegate: NSObject, NSApplicationDelegate {
             store = CCFDataStore(service: CCFDataService(storageDirectory: tmp), enableBackgroundNetworking: false)
         } else {
             store = CCFDataStore()
+            store.reconcileLaunchAtLoginOnStartup()
         }
 
         interactionState = PanelInteractionState()

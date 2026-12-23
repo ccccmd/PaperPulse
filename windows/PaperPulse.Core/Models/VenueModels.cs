@@ -245,6 +245,7 @@ namespace PaperPulse.Core.Models
         public List<int> ReminderLeadDays { get; set; } = new List<int> { 14, 7, 3, 1 };
         public bool NotifyAllWatchedAndRevisions { get; set; } = true;
         public bool EnableDynamicEffects { get; set; } = true;
+        public bool LaunchAtLogin { get; set; } = false;
     }
 
     public sealed class LifecycleStagePoint

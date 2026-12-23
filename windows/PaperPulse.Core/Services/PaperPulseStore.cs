@@ -14,6 +14,7 @@ namespace PaperPulse.Core.Services
         public event Action<string, string>? SystemNotificationRequested;
 
         private readonly PaperPulseDataService _service;
+        public LaunchAtLoginService LaunchAtLogin { get; }
         private LoadedSnapshot _snapshot;
         private readonly HashSet<string> _firedReminderTokens = new HashSet<string>();
 
@@ -93,9 +94,10 @@ namespace PaperPulse.Core.Services
         private List<TrackedDisplayItem> _unfilteredActiveWorks = new List<TrackedDisplayItem>();
         private List<TrackedDisplayItem> _unfilteredArchivedWorks = new List<TrackedDisplayItem>();
 
-        public PaperPulseStore(PaperPulseDataService? service = null)
+        public PaperPulseStore(PaperPulseDataService? service = null, LaunchAtLoginService? launchAtLoginService = null)
         {
             _service = service ?? new PaperPulseDataService();
+            LaunchAtLogin = launchAtLoginService ?? new LaunchAtLoginService();
             _snapshot = _service.LoadInitialSnapshot();
             Preferences = _service.LoadUserFile<UserPreferences>("user_preferences.json") ?? new UserPreferences();
             if (Preferences.EnabledDomains.Count == 0)
@@ -966,6 +968,44 @@ namespace PaperPulse.Core.Services
                 .FirstOrDefault(x => x.WorkProject?.Id == workId);
             if (refreshed != null) PinnedItem = refreshed;
             ShowToast($"已更新《{MaskedWorkTitle(work.Title)}》工作信息");
+        }
+
+        public bool SetLaunchAtLogin(bool enabled, bool showFeedback = true)
+        {
+            try
+            {
+                LaunchAtLogin.SetEnabled(enabled);
+                Preferences.LaunchAtLogin = enabled;
+                SavePreferences();
+                if (showFeedback)
+                {
+                    ShowToast(enabled ? "🚀 已开启开机自动启动" : "已关闭开机自动启动");
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Preferences.LaunchAtLogin = LaunchAtLogin.IsCurrentlyRegistered();
+                SavePreferences();
+                if (showFeedback)
+                {
+                    ShowToast($"配置开机自启动失败：{ex.Message}");
+                }
+                return false;
+            }
+        }
+
+        public void ReconcileLaunchAtLoginOnStartup()
+        {
+            if (Preferences.LaunchAtLogin)
+            {
+                LaunchAtLogin.ReconcileOnStartup(preferenceEnabled: true);
+            }
+            else if (LaunchAtLogin.IsCurrentlyRegistered())
+            {
+                Preferences.LaunchAtLogin = true;
+                SavePreferences();
+            }
         }
 
         public string ExportPortableBackupJson() =>

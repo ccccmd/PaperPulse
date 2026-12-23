@@ -1029,6 +1029,72 @@ struct PaperPulseTestRunner {
         }
         isoStore.preferences.presentationPrivacyMode = false
 
+        // 17. Launch-at-Login Per-User LaunchAgent Management, CJK/Space Path Safety & Relocation Self-Healing (100% Isolated Temp Dir)
+        let launchTempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("paperpulse-launchagent-test-\(UUID().uuidString)", isDirectory: true)
+        let launchStoreDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("paperpulse-launchstore-test-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: launchTempDir)
+            try? FileManager.default.removeItem(at: launchStoreDir)
+        }
+
+        let rejectedRunnerPath = LaunchAtLoginService.resolveDefaultAppOrExecutablePath(
+            bundleURL: URL(fileURLWithPath: "/tmp/.build/debug"),
+            executableURL: URL(fileURLWithPath: "/tmp/.build/debug/PaperPulseTestRunner")
+        )
+        let extractedBundlePath = LaunchAtLoginService.resolveDefaultAppOrExecutablePath(
+            bundleURL: URL(fileURLWithPath: "/Users/scholar/Downloads"),
+            executableURL: URL(fileURLWithPath: "/Users/scholar/Downloads/PaperPulse.app/Contents/MacOS/PaperPulse")
+        )
+        check(rejectedRunnerPath == nil && extractedBundlePath == "/Users/scholar/Downloads/PaperPulse.app",
+              "LaunchAtLoginService blocks test-runner binaries and resolves enclosing PaperPulse.app bundle path")
+
+        let initialAppPath = "/Users/scholar/我的科研工具 My Tools/PaperPulse.app"
+        let launchSvc1 = LaunchAtLoginService(
+            launchAgentsDirectory: launchTempDir,
+            targetPathResolver: { initialAppPath }
+        )
+        let launchStore = CCFDataStore(
+            service: CCFDataService(storageDirectory: launchStoreDir),
+            launchAtLoginService: launchSvc1,
+            enableBackgroundNetworking: false
+        )
+        let enabledOK = launchStore.setLaunchAtLogin(true)
+        check(enabledOK &&
+              launchStore.preferences.launchAtLogin &&
+              launchSvc1.isCurrentlyRegistered() &&
+              launchSvc1.registeredTargetPath() == initialAppPath &&
+              FileManager.default.fileExists(atPath: launchSvc1.plistURL.path),
+              "setLaunchAtLogin(true) writes valid per-user LaunchAgent plist preserving spaces & CJK bundle paths")
+
+        let relocatedAppPath = "/Applications/PaperPulse.app"
+        let launchSvcMoved = LaunchAtLoginService(
+            launchAgentsDirectory: launchTempDir,
+            targetPathResolver: { relocatedAppPath }
+        )
+        let launchStoreMoved = CCFDataStore(
+            service: CCFDataService(storageDirectory: launchStoreDir),
+            launchAtLoginService: launchSvcMoved,
+            enableBackgroundNetworking: false
+        )
+        launchStoreMoved.reconcileLaunchAtLoginOnStartup()
+        check(launchStoreMoved.preferences.launchAtLogin &&
+              launchSvcMoved.registeredTargetPath() == relocatedAppPath,
+              "reconcileLaunchAtLoginOnStartup() self-heals LaunchAgent plist target path when PaperPulse.app moves to /Applications")
+
+        let disabledOK = launchStoreMoved.setLaunchAtLogin(false)
+        check(disabledOK &&
+              !launchStoreMoved.preferences.launchAtLogin &&
+              !launchSvcMoved.isCurrentlyRegistered() &&
+              !FileManager.default.fileExists(atPath: launchSvcMoved.plistURL.path),
+              "setLaunchAtLogin(false) removes LaunchAgent plist cleanly and persists disabled state")
+
+        let legacyPrefData = #"{"windowPinMode":"alwaysOnTop","glassDarkness":0.42}"#.data(using: .utf8)!
+        let decodedLegacyPref = try? JSONDecoder().decode(UserPreferences.self, from: legacyPrefData)
+        check(decodedLegacyPref?.launchAtLogin == false,
+              "Legacy user_preferences.json without launchAtLogin key decodes cleanly with launchAtLogin == false")
+
         print("=== Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 {
             exit(1)

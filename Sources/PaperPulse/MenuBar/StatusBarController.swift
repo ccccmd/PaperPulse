@@ -202,6 +202,15 @@ public final class StatusBarController: NSObject {
         exportItem.target = self
         menu.addItem(exportItem)
 
+        let launchAtLoginItem = NSMenuItem(
+            title: "登录系统时开机自动启动",
+            action: #selector(toggleLaunchAtLoginAction),
+            keyEquivalent: ""
+        )
+        launchAtLoginItem.target = self
+        launchAtLoginItem.state = store.preferences.launchAtLogin ? .on : .off
+        menu.addItem(launchAtLoginItem)
+
         let settingsItem = NSMenuItem(title: "偏好设置与学科筛选...", action: #selector(openSettingsAction), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -304,6 +313,10 @@ public final class StatusBarController: NSObject {
             try? ics.data(using: .utf8)?.write(to: url, options: .atomic)
             store.showToast("已导出 \(targets.count) 个节点至 \(url.lastPathComponent)")
         }
+    }
+
+    @objc private func toggleLaunchAtLoginAction() {
+        _ = store.setLaunchAtLogin(!store.preferences.launchAtLogin)
     }
 
     @objc private func openSettingsAction() {

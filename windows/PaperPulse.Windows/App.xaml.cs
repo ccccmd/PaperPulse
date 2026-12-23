@@ -55,8 +55,23 @@ namespace PaperPulse.Windows
                 return;
             }
 
+            if (!string.IsNullOrEmpty(Environment.ProcessPath) &&
+                System.IO.Path.GetDirectoryName(Environment.ProcessPath) is { Length: > 0 } exeDir &&
+                System.IO.Directory.Exists(exeDir))
+            {
+                try
+                {
+                    Environment.CurrentDirectory = exeDir;
+                }
+                catch
+                {
+                    // Non-fatal if working directory cannot be changed
+                }
+            }
+
             var dataService = new PaperPulseDataService();
             var store = new PaperPulseStore(dataService);
+            store.ReconcileLaunchAtLoginOnStartup();
             var mainWindow = new MainWindow(store, dataService, headlessMode: false);
             MainWindow = mainWindow;
 

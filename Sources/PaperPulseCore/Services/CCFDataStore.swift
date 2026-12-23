@@ -74,6 +74,7 @@ public final class CCFDataStore: ObservableObject {
                 oldValue.edgeDockSide == preferences.edgeDockSide &&
                 oldValue.autoHideWhenDocked == preferences.autoHideWhenDocked &&
                 oldValue.presentationPrivacyMode == preferences.presentationPrivacyMode &&
+                oldValue.launchAtLogin == preferences.launchAtLogin &&
                 oldValue.reminderLeadDays == preferences.reminderLeadDays
 
             if onlyOpacityChanged {
@@ -150,6 +151,7 @@ public final class CCFDataStore: ObservableObject {
     private var unfilteredArchivedWorks: [TrackedDisplayItem] = []
 
     private let service: CCFDataService
+    public let launchAtLoginService: LaunchAtLoginService
     private var snapshot: CCFLoadedSnapshot
     private var clockTimer: Timer?
     private var refreshTimer: Timer?
@@ -163,8 +165,13 @@ public final class CCFDataStore: ObservableObject {
         var lastSyncDate: Date
     }
 
-    public init(service: CCFDataService = CCFDataService(), enableBackgroundNetworking: Bool = true) {
+    public init(
+        service: CCFDataService = CCFDataService(),
+        launchAtLoginService: LaunchAtLoginService = LaunchAtLoginService(),
+        enableBackgroundNetworking: Bool = true
+    ) {
         self.service = service
+        self.launchAtLoginService = launchAtLoginService
         self.snapshot = service.loadInitialSnapshot()
         let loadedPrefs = service.loadUserFile(UserPreferences.self, fileName: "user_preferences.json") ?? UserPreferences()
         self.preferences = loadedPrefs
@@ -859,6 +866,32 @@ public final class CCFDataStore: ObservableObject {
         }
         showToast("已更新《\(maskedWorkTitle(updated.title))》工作信息")
         Task { await scheduleSystemNotifications() }
+    }
+
+    @discardableResult
+    public func setLaunchAtLogin(_ enabled: Bool, showFeedback: Bool = true) -> Bool {
+        do {
+            try launchAtLoginService.setEnabled(enabled)
+            preferences.launchAtLogin = enabled
+            if showFeedback {
+                showToast(enabled ? "🚀 已开启开机自动启动" : "已关闭开机自动启动")
+            }
+            return true
+        } catch {
+            preferences.launchAtLogin = launchAtLoginService.isCurrentlyRegistered()
+            if showFeedback {
+                showToast(error.localizedDescription)
+            }
+            return false
+        }
+    }
+
+    public func reconcileLaunchAtLoginOnStartup() {
+        if preferences.launchAtLogin {
+            _ = launchAtLoginService.reconcileOnStartup(preferenceEnabled: true)
+        } else if launchAtLoginService.isCurrentlyRegistered() {
+            preferences.launchAtLogin = true
+        }
     }
 
     public func exportPortableBackupData() throws -> Data {

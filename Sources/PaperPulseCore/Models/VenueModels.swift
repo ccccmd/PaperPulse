@@ -295,6 +295,7 @@ public struct UserPreferences: Codable, Equatable, Sendable {
     public var reminderLeadDays: [Int]
     public var notifyAllWatchedAndRevisions: Bool
     public var enableDynamicEffects: Bool
+    public var launchAtLogin: Bool
     public var hasMigratedNeutralWatchlist: Bool
 
     public init(
@@ -309,6 +310,7 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         reminderLeadDays: [Int] = [14, 7, 3, 1],
         notifyAllWatchedAndRevisions: Bool = true,
         enableDynamicEffects: Bool = true,
+        launchAtLogin: Bool = false,
         hasMigratedNeutralWatchlist: Bool = true
     ) {
         self.enabledDomains = enabledDomains
@@ -322,6 +324,7 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         self.reminderLeadDays = reminderLeadDays
         self.notifyAllWatchedAndRevisions = notifyAllWatchedAndRevisions
         self.enableDynamicEffects = enableDynamicEffects
+        self.launchAtLogin = launchAtLogin
         self.hasMigratedNeutralWatchlist = hasMigratedNeutralWatchlist
     }
 
@@ -345,6 +348,7 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         reminderLeadDays = try c.decodeIfPresent([Int].self, forKey: .reminderLeadDays) ?? [14, 7, 3, 1]
         notifyAllWatchedAndRevisions = try c.decodeIfPresent(Bool.self, forKey: .notifyAllWatchedAndRevisions) ?? true
         enableDynamicEffects = try c.decodeIfPresent(Bool.self, forKey: .enableDynamicEffects) ?? true
+        launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
     }
 }
 

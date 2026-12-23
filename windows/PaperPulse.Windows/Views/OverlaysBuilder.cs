@@ -589,7 +589,7 @@ namespace PaperPulse.Windows.Views
             var outer = new DockPanel { Margin = new Thickness(15, 13, 15, 13) };
 
             // Header
-            var topBar = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 9) };
+            var topBar = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 7) };
             var closeBtn = new TextBlock
             {
                 Text = "✕",
@@ -620,7 +620,7 @@ namespace PaperPulse.Windows.Views
             outer.Children.Add(topBar);
 
             // Footer
-            var bottomBar = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 8, 0, 0) };
+            var bottomBar = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 6, 0, 0) };
             var quitTxt = new TextBlock
             {
                 Text = "退出应用",
@@ -693,8 +693,20 @@ namespace PaperPulse.Windows.Views
                     store.SavePreferences();
                     onRequestRebuild();
                 });
-            autoHideSwitch.Margin = new Thickness(0, 0, 0, 9);
+            autoHideSwitch.Margin = new Thickness(0, 0, 0, 6.5);
             body.Children.Add(autoHideSwitch);
+
+            var launchAtLoginSwitch = GlassTheme.CreatePillSwitch(
+                "登录系统时自动启动 PaperPulse",
+                "开机登录后自动在桌面与系统托盘恢复学术脉搏监控",
+                store.Preferences.LaunchAtLogin,
+                enabled =>
+                {
+                    store.SetLaunchAtLogin(enabled);
+                    onRequestRebuild();
+                });
+            launchAtLoginSwitch.Margin = new Thickness(0, 0, 0, 7);
+            body.Children.Add(launchAtLoginSwitch);
 
             // 2. Pin Mode
             body.Children.Add(SectionLabel("桌面窗口停靠模式"));
@@ -722,8 +734,8 @@ namespace PaperPulse.Windows.Views
                 {
                     CornerRadius = new CornerRadius(9),
                     Background = sel ? GlassTheme.AlphaBrush(GlassTheme.EmeraldColor, 0.13) : GlassTheme.WhiteAlpha(0.05),
-                    Padding = new Thickness(8, 5, 8, 5),
-                    Margin = new Thickness(0, 0, 0, 4),
+                    Padding = new Thickness(8, 4.2, 8, 4.2),
+                    Margin = new Thickness(0, 0, 0, 3.5),
                     Cursor = Cursors.Hand,
                     Tag = "Interactive",
                     Child = mStack
@@ -759,7 +771,7 @@ namespace PaperPulse.Windows.Views
                 Minimum = 0.18,
                 Maximum = 0.78,
                 Value = store.Preferences.GlassDarkness,
-                Margin = new Thickness(0, 0, 0, 9)
+                Margin = new Thickness(0, 0, 0, 7)
             };
             slider.ValueChanged += (_, e) =>
             {
@@ -818,7 +830,7 @@ namespace PaperPulse.Windows.Views
                     store.SavePreferences();
                     onRequestRebuild();
                 });
-            notifySwitch.Margin = new Thickness(0, 0, 0, 8);
+            notifySwitch.Margin = new Thickness(0, 0, 0, 6.5);
             body.Children.Add(notifySwitch);
 
             body.Children.Add(SectionLabel("系统通知提前提醒天数"));
@@ -852,7 +864,7 @@ namespace PaperPulse.Windows.Views
             expBtn.Padding = new Thickness(10, 5, 10, 5);
             testBtn.Padding = new Thickness(10, 5, 10, 5);
             actionRow.Children.Add(expBtn);
-            actionRow.Margin = new Thickness(0, 0, 0, 9);
+            actionRow.Margin = new Thickness(0, 0, 0, 7);
             body.Children.Add(actionRow);
 
             // 5. Cross-Machine Portable Workspace Backup & Restore (Windows <-> macOS)

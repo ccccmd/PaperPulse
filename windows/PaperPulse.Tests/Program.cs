@@ -820,6 +820,44 @@ namespace PaperPulse.Tests
                         "UndoLastDelete must losslessly restore ActiveSprint configuration & checklist progress alongside deleted work");
                 }
                 v25Store.Preferences.PresentationPrivacyMode = false;
+
+                // 7. Launch-at-Login Per-User Run Registry Store, CJK/Space Path Quoting & Portable .exe Relocation Self-Healing (100% Isolated In-Memory)
+                Expect(!LaunchAtLoginService.IsRegistrableExecutablePath(@"C:\Program Files\dotnet\dotnet.exe") &&
+                       !LaunchAtLoginService.IsRegistrableExecutablePath(@"C:\build\PaperPulse.Tests.exe") &&
+                       LaunchAtLoginService.IsRegistrableExecutablePath(@"C:\Users\Scholar\我的科研工具 My Tools\PaperPulse.exe"),
+                    "LaunchAtLoginService must block dotnet/test hosts while accepting paths with spaces and CJK characters");
+
+                var memStartupStore = new InMemoryStartupRegistrationStore();
+                var currentMockExe = @"C:\Users\Scholar\我的科研工具 My Tools\PaperPulse.exe";
+                var launchSvc = new LaunchAtLoginService(memStartupStore, () => currentMockExe);
+                var launchDataSvc = new PaperPulseDataService(Path.Combine(tmpDir, "launch-store"));
+                var launchStore = new PaperPulseStore(launchDataSvc, launchSvc);
+
+                var enabledOk = launchStore.SetLaunchAtLogin(true);
+                Expect(enabledOk &&
+                       launchStore.Preferences.LaunchAtLogin &&
+                       launchSvc.IsCurrentlyRegistered() &&
+                       launchSvc.RegisteredExecutablePath() == currentMockExe &&
+                       memStartupStore.GetValue(LaunchAtLoginService.RegistryValueName) == $"\"{currentMockExe}\" --launched-at-login",
+                    "SetLaunchAtLogin(true) must quote executable path with --launched-at-login and persist LaunchAtLogin preference");
+
+                currentMockExe = @"D:\PortableApps\PaperPulse\PaperPulse.exe";
+                var launchStoreReloaded = new PaperPulseStore(launchDataSvc, new LaunchAtLoginService(memStartupStore, () => currentMockExe));
+                launchStoreReloaded.ReconcileLaunchAtLoginOnStartup();
+                Expect(launchStoreReloaded.Preferences.LaunchAtLogin &&
+                       launchStoreReloaded.LaunchAtLogin.RegisteredExecutablePath() == currentMockExe,
+                    "ReconcileLaunchAtLoginOnStartup() must self-heal startup command when portable PaperPulse.exe moves folders");
+
+                var disabledOk = launchStoreReloaded.SetLaunchAtLogin(false);
+                Expect(disabledOk &&
+                       !launchStoreReloaded.Preferences.LaunchAtLogin &&
+                       !launchStoreReloaded.LaunchAtLogin.IsCurrentlyRegistered() &&
+                       memStartupStore.GetValue(LaunchAtLoginService.RegistryValueName) == null,
+                    "SetLaunchAtLogin(false) must remove startup registration entry and persist disabled state");
+
+                var legacyPrefObj = System.Text.Json.JsonSerializer.Deserialize<UserPreferences>("{\"glassDarkness\":0.46}");
+                Expect(legacyPrefObj != null && !legacyPrefObj.LaunchAtLogin,
+                    "Legacy user_preferences.json without launchAtLogin field must deserialize cleanly to false");
             }
             finally
             {

@@ -283,6 +283,17 @@ namespace PaperPulse.Windows.Interop
             menu.Items.Add("导出全部关注节点日历 (.ics)...", null, (_, _) =>
                 _window.Dispatcher.Invoke(_onExportWatchlistIcs));
 
+            var launchItem = new WinForms.ToolStripMenuItem("登录系统时开机自动启动")
+            {
+                Checked = _store.Preferences.LaunchAtLogin
+            };
+            launchItem.Click += (_, _) => _window.Dispatcher.Invoke(() =>
+            {
+                _store.SetLaunchAtLogin(!_store.Preferences.LaunchAtLogin);
+                _onRequestRebuild();
+            });
+            menu.Items.Add(launchItem);
+
             menu.Items.Add("偏好设置与学科筛选...", null, (_, _) =>
                 _window.Dispatcher.Invoke(() =>
                 {

@@ -678,7 +678,7 @@ public struct SettingsOverlayView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 7.5) {
             HStack {
                 Label("偏好设置与通知配置", systemImage: "slider.horizontal.3")
                     .font(.system(size: 14, weight: .bold, design: .rounded))
@@ -698,8 +698,9 @@ public struct SettingsOverlayView: View {
             }
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 9.5) {
+                VStack(alignment: .leading, spacing: 7.5) {
                     edgeSnapAndAutoHideSection
+                    launchAtLoginSection
                     pinModeSection
                     glassOpacitySection
                     dynamicEffectsSection
@@ -724,7 +725,7 @@ public struct SettingsOverlayView: View {
                 .foregroundStyle(GlassTheme.urgentCoral)
             }
         }
-        .padding(16)
+        .padding(14.5)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -777,6 +778,17 @@ public struct SettingsOverlayView: View {
         }
     }
 
+    private var launchAtLoginSection: some View {
+        GlassPillSwitch(
+            title: "登录系统时自动启动 PaperPulse",
+            subtitle: "开机登录后自动在桌面与顶部状态栏恢复学术脉搏监控",
+            isOn: Binding(
+                get: { store.preferences.launchAtLogin },
+                set: { newValue in _ = store.setLaunchAtLogin(newValue) }
+            )
+        )
+    }
+
     private func edgeSnapButtonLabel(title: String, selected: Bool) -> some View {
         Text(title)
             .font(.system(size: 10.8, weight: selected ? .bold : .medium))
@@ -824,7 +836,7 @@ public struct SettingsOverlayView: View {
                         Spacer()
                     }
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 5.5)
+                    .padding(.vertical, 4.5)
                     .background(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .fill(selected ? GlassTheme.emerald.opacity(0.12) : Color.white.opacity(0.05))
@@ -852,10 +864,10 @@ public struct SettingsOverlayView: View {
     }
 
     private var dynamicEffectsSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5.5) {
             GlassPillSwitch(
                 title: "开启灵动脉搏与光学追光动效",
-                subtitle: "实时心电脉冲、光标玻璃折射与录用礼花（隐藏时 0 功耗）",
+                subtitle: "心电脉冲、光标玻璃折射与录用礼花（隐藏时 0 功耗）",
                 isOn: $store.preferences.enableDynamicEffects
             )
 
