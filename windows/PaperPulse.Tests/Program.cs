@@ -858,6 +858,21 @@ namespace PaperPulse.Tests
                 var legacyPrefObj = System.Text.Json.JsonSerializer.Deserialize<UserPreferences>("{\"glassDarkness\":0.46}");
                 Expect(legacyPrefObj != null && !legacyPrefObj.LaunchAtLogin,
                     "Legacy user_preferences.json without launchAtLogin field must deserialize cleanly to false");
+
+                // 8. Anti-Jitter Row-2 -> Row-1 Hover Handoff & In-Place Detail Card Transition Policy
+                var coldOpen = HoverTransitionPolicy.DecideDetailChoreography(null, "conf-row-2", wasDetailCardVisible: false, dynamicEffectsEnabled: true);
+                var row2ToRow1 = HoverTransitionPolicy.DecideDetailChoreography("conf-row-2", "conf-row-1", wasDetailCardVisible: true, dynamicEffectsEnabled: true);
+                Expect(coldOpen.ShouldPlayFullCardEntrance && !coldOpen.ShouldGlideChartInPlace &&
+                       !row2ToRow1.ShouldPlayFullCardEntrance && row2ToRow1.ShouldGlideChartInPlace,
+                    "Detail Card must play full entrance only when closed and stay rock-steady in-place when sliding Row 2 -> Row 1");
+
+                Expect(!HoverTransitionPolicy.ShouldClearHoveredKeyAfterGrace("conferences-row1", "conferences-row2") &&
+                       HoverTransitionPolicy.ShouldClearHoveredKeyAfterGrace("conferences-row2", "conferences-row2"),
+                    "Row-2 exit grace check must preserve active hover once Row-1 claims focus");
+
+                Expect(!HoverTransitionPolicy.ShouldDismissTransientDetail(false, "conferences-row1", false) &&
+                       HoverTransitionPolicy.ShouldDismissTransientDetail(false, null, false),
+                    "Transient Detail Card dismissal must stay blocked while cursor hovers any sidebar row");
             }
             finally
             {

@@ -227,4 +227,69 @@ namespace PaperPulse.Core.Services
             return true;
         }
     }
+
+    public readonly struct DetailChoreographyDecision : IEquatable<DetailChoreographyDecision>
+    {
+        public bool ShouldPlayFullCardEntrance { get; init; }
+        public bool ShouldGlideChartInPlace { get; init; }
+
+        public bool Equals(DetailChoreographyDecision other) =>
+            ShouldPlayFullCardEntrance == other.ShouldPlayFullCardEntrance &&
+            ShouldGlideChartInPlace == other.ShouldGlideChartInPlace;
+
+        public override bool Equals(object? obj) =>
+            obj is DetailChoreographyDecision other && Equals(other);
+
+        public override int GetHashCode() =>
+            HashCode.Combine(ShouldPlayFullCardEntrance, ShouldGlideChartInPlace);
+    }
+
+    /// <summary>
+    /// Shared anti-jitter hover handoff and Detail Card entrance vs in-place switch policy.
+    /// </summary>
+    public static class HoverTransitionPolicy
+    {
+        public const int RowHandoffGraceMilliseconds = 55;
+        public const int TransientDetailDismissMilliseconds = 140;
+
+        public static DetailChoreographyDecision DecideDetailChoreography(
+            string? previousChoreographedItemId,
+            string newItemId,
+            bool wasDetailCardVisible,
+            bool dynamicEffectsEnabled)
+        {
+            if (!dynamicEffectsEnabled || string.Equals(previousChoreographedItemId, newItemId, StringComparison.Ordinal))
+            {
+                return new DetailChoreographyDecision
+                {
+                    ShouldPlayFullCardEntrance = false,
+                    ShouldGlideChartInPlace = false
+                };
+            }
+
+            if (wasDetailCardVisible)
+            {
+                return new DetailChoreographyDecision
+                {
+                    ShouldPlayFullCardEntrance = false,
+                    ShouldGlideChartInPlace = true
+                };
+            }
+
+            return new DetailChoreographyDecision
+            {
+                ShouldPlayFullCardEntrance = true,
+                ShouldGlideChartInPlace = false
+            };
+        }
+
+        public static bool ShouldClearHoveredKeyAfterGrace(string? currentHoveredKey, string exitedKey) =>
+            string.Equals(currentHoveredKey, exitedKey, StringComparison.Ordinal);
+
+        public static bool ShouldDismissTransientDetail(
+            bool hasPinnedItem,
+            string? currentHoveredRowId,
+            bool isCursorInsideDetailCard) =>
+            !hasPinnedItem && currentHoveredRowId == null && !isCursorInsideDetailCard;
+    }
 }

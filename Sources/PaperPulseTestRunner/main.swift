@@ -1095,6 +1095,31 @@ struct PaperPulseTestRunner {
         check(decodedLegacyPref?.launchAtLogin == false,
               "Legacy user_preferences.json without launchAtLogin key decodes cleanly with launchAtLogin == false")
 
+        // 18. Anti-Jitter Row-2 -> Row-1 Hover Handoff & In-Place Detail Card Transition Policy
+        let coldOpenDecision = HoverTransitionPolicy.decideDetailChoreography(
+            previousChoreographedItemID: nil,
+            newItemID: "conf-row-2",
+            wasDetailCardVisible: false,
+            dynamicEffectsEnabled: true
+        )
+        let row2ToRow1Decision = HoverTransitionPolicy.decideDetailChoreography(
+            previousChoreographedItemID: "conf-row-2",
+            newItemID: "conf-row-1",
+            wasDetailCardVisible: true,
+            dynamicEffectsEnabled: true
+        )
+        check(coldOpenDecision.shouldPlayFullCardEntrance && !coldOpenDecision.shouldGlideChartInPlace &&
+              !row2ToRow1Decision.shouldPlayFullCardEntrance && row2ToRow1Decision.shouldGlideChartInPlace,
+              "Detail Card plays 3-stage entrance only from closed state and stays rock-steady in-place when sliding Row 2 -> Row 1")
+
+        check(!HoverTransitionPolicy.shouldClearHoveredKeyAfterGrace(currentHoveredKey: "conferences-row1", exitedKey: "conferences-row2") &&
+              HoverTransitionPolicy.shouldClearHoveredKeyAfterGrace(currentHoveredKey: "conferences-row2", exitedKey: "conferences-row2"),
+              "Row-2 exit grace timer cancels cleanly once Row-1 claims hover without intermediate nil flicker")
+
+        check(!HoverTransitionPolicy.shouldDismissTransientDetail(hasPinnedItem: false, currentHoveredRowID: "conferences-row1", isCursorInsideDetailCard: false) &&
+              HoverTransitionPolicy.shouldDismissTransientDetail(hasPinnedItem: false, currentHoveredRowID: nil, isCursorInsideDetailCard: false),
+              "Delayed Detail Card exit timer never clears hoveredItem while cursor is hovering a sidebar row")
+
         print("=== Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 {
             exit(1)

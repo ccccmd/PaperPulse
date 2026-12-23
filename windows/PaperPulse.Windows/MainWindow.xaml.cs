@@ -73,6 +73,9 @@ namespace PaperPulse.Windows
         private bool _wasShowingAddRevision;
         private int? _hoveredChartYear;
         private bool _isCollapsedRingHovered;
+        private Point? _lastCursorRootCanvasPoint;
+        private Border? _activeUnpinnedHoveredRowBorder;
+        private string? _activeUnpinnedHoveredItemId;
 
         // Persistent Search Input & Dynamic Sub-containers (keeps IME & caret 100% smooth while typing)
         private TextBox? _searchBox;
@@ -120,7 +123,11 @@ namespace PaperPulse.Windows
             PreviewMouseLeftButtonDown += OnWindowPreviewMouseLeftButtonDown;
             PreviewMouseMove += OnWindowPreviewMouseMove;
             PreviewMouseLeftButtonUp += OnWindowPreviewMouseLeftButtonUp;
-            MouseLeave += (_, _) => GlassTheme.UpdateCursorSpecularForAll(RootCanvas, null);
+            MouseLeave += (_, _) =>
+            {
+                _lastCursorRootCanvasPoint = null;
+                GlassTheme.UpdateCursorSpecularForAll(RootCanvas, null);
+            };
             IsVisibleChanged += (_, _) => SyncMotionRenderSubscription();
             Activated += (_, _) =>
             {
@@ -1164,7 +1171,8 @@ namespace PaperPulse.Windows
         {
             if (IsMotionEnabled && !IsEdgeTucked)
             {
-                GlassTheme.UpdateCursorSpecularForAll(RootCanvas, e.GetPosition(RootCanvas));
+                _lastCursorRootCanvasPoint = e.GetPosition(RootCanvas);
+                GlassTheme.UpdateCursorSpecularForAll(RootCanvas, _lastCursorRootCanvasPoint);
             }
 
             if (!_isDragging && !_isDragPending) return;
@@ -1477,6 +1485,8 @@ namespace PaperPulse.Windows
             _activeSidebarIsland = null;
             _spineBead = null;
             _spineBeadTranslate = null;
+            _activeUnpinnedHoveredRowBorder = null;
+            _activeUnpinnedHoveredItemId = null;
 
             if (IsEdgeTucked)
             {
@@ -1601,7 +1611,14 @@ namespace PaperPulse.Windows
                 Margin = new Thickness(0, 0, 0, 10)
             });
 
-            topStack.Children.Add(BuildCollapsedAmbientRing());
+            var tooltipPill = BuildCollapsedHoverTooltipPill();
+            tooltipPill.IsHitTestVisible = false;
+            tooltipPill.Visibility = _isCollapsedRingHovered ? Visibility.Visible : Visibility.Hidden;
+
+            topStack.Children.Add(BuildCollapsedAmbientRing(visible =>
+            {
+                tooltipPill.Visibility = visible ? Visibility.Visible : Visibility.Hidden;
+            }));
 
             // Terminal Quick Command Trigger (Ctrl+F)
             var cmdBtn = CreateRailIconButton(">_", false, false, "展开命令与搜索栏 (Ctrl+F)", () =>
@@ -1700,18 +1717,14 @@ namespace PaperPulse.Windows
                 railIsland.BorderThickness = new Thickness(1.8);
             }
 
-            // Protruding +8px Expand Nub + Optional Hover Ring Tooltip Pill
+            // Protruding +8px Expand Nub + In-Place Non-Rebuilding Hover Ring Tooltip Pill
             var expandNub = BuildCollapsedExpandNub();
-            var tooltipPill = _isCollapsedRingHovered ? BuildCollapsedHoverTooltipPill() : null;
 
             if (FlipDetailToLeft)
             {
-                if (tooltipPill != null)
-                {
-                    tooltipPill.Margin = new Thickness(0, 56, 8, 0);
-                    tooltipPill.VerticalAlignment = VerticalAlignment.Top;
-                    container.Children.Add(tooltipPill);
-                }
+                tooltipPill.Margin = new Thickness(0, 56, 8, 0);
+                tooltipPill.VerticalAlignment = VerticalAlignment.Top;
+                container.Children.Add(tooltipPill);
                 expandNub.Margin = new Thickness(0, 0, -3, 0);
                 container.Children.Add(expandNub);
                 container.Children.Add(railIsland);
@@ -1721,18 +1734,15 @@ namespace PaperPulse.Windows
                 container.Children.Add(railIsland);
                 expandNub.Margin = new Thickness(-3, 0, 0, 0);
                 container.Children.Add(expandNub);
-                if (tooltipPill != null)
-                {
-                    tooltipPill.Margin = new Thickness(8, 56, 0, 0);
-                    tooltipPill.VerticalAlignment = VerticalAlignment.Top;
-                    container.Children.Add(tooltipPill);
-                }
+                tooltipPill.Margin = new Thickness(8, 56, 0, 0);
+                tooltipPill.VerticalAlignment = VerticalAlignment.Top;
+                container.Children.Add(tooltipPill);
             }
 
             return container;
         }
 
-        private FrameworkElement BuildCollapsedAmbientRing()
+        private FrameworkElement BuildCollapsedAmbientRing(Action<bool> setTooltipVisible)
         {
             var targetItem = Store.PrimaryAmbientTarget;
             var progress = 0.25;
@@ -1822,7 +1832,7 @@ namespace PaperPulse.Windows
                 if (!_isCollapsedRingHovered)
                 {
                     _isCollapsedRingHovered = true;
-                    RebuildVisuals();
+                    setTooltipVisible(true);
                 }
             };
             stack.MouseLeave += (_, _) =>
@@ -1830,7 +1840,7 @@ namespace PaperPulse.Windows
                 if (_isCollapsedRingHovered)
                 {
                     _isCollapsedRingHovered = false;
-                    RebuildVisuals();
+                    setTooltipVisible(false);
                 }
             };
             stack.MouseLeftButtonUp += (_, e) =>
@@ -1971,6 +1981,10 @@ namespace PaperPulse.Windows
             }
 
             var scale = new ScaleTransform(1.0, 1.0);
+            grid.RenderTransformOrigin = new Point(0.5, 0.5);
+            grid.RenderTransform = scale;
+            grid.IsHitTestVisible = false;
+
             var b = new Border
             {
                 Width = 38,
@@ -1980,8 +1994,6 @@ namespace PaperPulse.Windows
                 BorderBrush = active ? GlassTheme.AlphaBrush(GlassTheme.EmeraldColor, 0.42) : Brushes.Transparent,
                 BorderThickness = new Thickness(0.85),
                 HorizontalAlignment = HorizontalAlignment.Center,
-                RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = scale,
                 Cursor = Cursors.Hand,
                 Tag = "Interactive",
                 ToolTip = tooltip,
@@ -2047,11 +2059,16 @@ namespace PaperPulse.Windows
         private void PopulateDetailCardSlot(bool allowChoreography)
         {
             if (_detailCardSlot == null) return;
+            var wasDetailCardVisible = _detailCardSlot.Visibility == Visibility.Visible && _detailCardSlot.Content != null;
             GlassTheme.ActiveIslands.RemoveAll(o => o.RootIsland != _activeSidebarIsland);
 
             if (Store.InspectedItem is { } inspected && !Store.IsShowingAddRevision && !Store.IsShowingSettings)
             {
-                var shouldAnimate = allowChoreography && IsMotionEnabled && _lastChoreographedDetailItemId != inspected.Id;
+                var decision = HoverTransitionPolicy.DecideDetailChoreography(
+                    _lastChoreographedDetailItemId,
+                    inspected.Id,
+                    wasDetailCardVisible,
+                    allowChoreography && IsMotionEnabled);
                 _lastChoreographedDetailItemId = inspected.Id;
 
                 var detailCard = DetailAndShareCardBuilder.BuildFloatingDetailCard(
@@ -2060,20 +2077,24 @@ namespace PaperPulse.Windows
                     _hoveredChartYear,
                     yr =>
                     {
-                        if (_hoveredChartYear != yr)
-                        {
-                            _hoveredChartYear = yr;
-                            PopulateDetailCardSlot(allowChoreography: false);
-                        }
+                        _hoveredChartYear = yr;
                     },
                     RebuildVisuals,
                     (t, b) => _win32?.ShowBalloonNotification(t, b),
                     isStaticShareRender: false,
-                    animateEntrance: shouldAnimate,
-                    flipDetailToLeft: FlipDetailToLeft);
+                    animateEntrance: decision.ShouldPlayFullCardEntrance,
+                    flipDetailToLeft: FlipDetailToLeft,
+                    animateChartInPlace: decision.ShouldGlideChartInPlace);
                 detailCard.VerticalAlignment = VerticalAlignment.Top;
                 _detailCardSlot.Content = detailCard;
                 _detailCardSlot.Visibility = Visibility.Visible;
+
+                if (IsMotionEnabled && _lastCursorRootCanvasPoint != null)
+                {
+                    Dispatcher.InvokeAsync(
+                        () => GlassTheme.UpdateCursorSpecularForAll(RootCanvas, _lastCursorRootCanvasPoint),
+                        DispatcherPriority.Loaded);
+                }
             }
             else
             {
@@ -3176,6 +3197,8 @@ namespace PaperPulse.Windows
         // --------------------------------------------------------------------
         private FrameworkElement BuildOpticalSpineAndSectionsList()
         {
+            _activeUnpinnedHoveredRowBorder = null;
+            _activeUnpinnedHoveredItemId = null;
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -3755,7 +3778,6 @@ namespace PaperPulse.Windows
             Grid.SetColumn(rightStack, 1);
             grid.Children.Add(rightStack);
 
-            var rowSlide = new TranslateTransform(0, 0);
             var rowBorder = new Border
             {
                 CornerRadius = new CornerRadius(10),
@@ -3767,46 +3789,63 @@ namespace PaperPulse.Windows
                     : (isInspected ? GlassTheme.AlphaBrush(GlassTheme.EmeraldColor, 0.28) : GlassTheme.WhiteAlpha(0.06)),
                 BorderThickness = new Thickness(0.85),
                 Padding = new Thickness(8, 5.5, 8, 5.5),
-                Margin = new Thickness(0, 3.5, 0, 0),
-                RenderTransform = rowSlide,
-                Cursor = Cursors.Hand,
-                Tag = "Interactive",
                 Child = grid
             };
 
-            var rowEase = new QuarticEase { EasingMode = EasingMode.EaseOut };
-            rowBorder.MouseEnter += (_, _) =>
+            if (!isPinned && isInspected)
             {
+                _activeUnpinnedHoveredRowBorder = rowBorder;
+                _activeUnpinnedHoveredItemId = item.Id;
+            }
+
+            // Contiguous 0px-gap outer hit wrapper (eliminates inter-row hover dead-zone & left-edge TranslateTransform oscillation!)
+            var hitSlot = new Border
+            {
+                Background = Brushes.Transparent,
+                Padding = new Thickness(0, 1.75, 0, 1.75),
+                Cursor = Cursors.Hand,
+                Tag = "Interactive",
+                Child = rowBorder
+            };
+
+            hitSlot.MouseEnter += (_, _) =>
+            {
+                if (_activeUnpinnedHoveredRowBorder != null &&
+                    !ReferenceEquals(_activeUnpinnedHoveredRowBorder, rowBorder) &&
+                    Store.PinnedItem?.Id != _activeUnpinnedHoveredItemId)
+                {
+                    _activeUnpinnedHoveredRowBorder.Background = GlassTheme.WhiteAlpha(0.035);
+                    _activeUnpinnedHoveredRowBorder.BorderBrush = GlassTheme.WhiteAlpha(0.06);
+                }
+
                 if (Store.PinnedItem?.Id != item.Id)
                 {
                     rowBorder.Background = GlassTheme.WhiteAlpha(0.11);
                     rowBorder.BorderBrush = GlassTheme.AlphaBrush(GlassTheme.EmeraldColor, 0.34);
+                    _activeUnpinnedHoveredRowBorder = rowBorder;
+                    _activeUnpinnedHoveredItemId = item.Id;
                 }
-                if (IsMotionEnabled && !_headlessMode)
-                {
-                    rowSlide.BeginAnimation(TranslateTransform.XProperty,
-                        new DoubleAnimation(2.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = rowEase });
-                }
+
                 if (Store.PinnedItem == null && Store.HoveredItem?.Id != item.Id)
                 {
                     _hoveredChartYear = null;
                     Store.HoveredItem = item;
                 }
             };
-            rowBorder.MouseLeave += (_, _) =>
+            hitSlot.MouseLeave += (_, _) =>
             {
                 if (Store.PinnedItem?.Id != item.Id)
                 {
                     rowBorder.Background = GlassTheme.WhiteAlpha(0.035);
                     rowBorder.BorderBrush = GlassTheme.WhiteAlpha(0.06);
-                }
-                if (IsMotionEnabled && !_headlessMode)
-                {
-                    rowSlide.BeginAnimation(TranslateTransform.XProperty,
-                        new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = rowEase });
+                    if (ReferenceEquals(_activeUnpinnedHoveredRowBorder, rowBorder))
+                    {
+                        _activeUnpinnedHoveredRowBorder = null;
+                        _activeUnpinnedHoveredItemId = null;
+                    }
                 }
             };
-            rowBorder.MouseLeftButtonUp += (_, e) =>
+            hitSlot.MouseLeftButtonUp += (_, e) =>
             {
                 e.Handled = true;
                 _hoveredChartYear = null;
@@ -3815,7 +3854,7 @@ namespace PaperPulse.Windows
                 RebuildVisuals();
             };
 
-            return rowBorder;
+            return hitSlot;
         }
 
         private FrameworkElement BuildSidebarBottomBar()
@@ -3969,13 +4008,36 @@ namespace PaperPulse.Windows
                 win.DropTemporaryDesktopPinElevationIfNeeded();
                 Check(!win.IsTemporarilyRaisedAboveWindows, "Expected IsTemporarilyRaisedAboveWindows == false after deactivation drop");
 
+                // 7. Row-2 -> Row-1 Hover Handoff & In-Place Detail Card Stability (Zero Opacity-0 Re-Entrance Flash)
+                store.IsExpanded = true;
+                store.PinnedItem = null;
+                store.HoveredItem = null;
+                win.RebuildVisuals();
+                if (store.ConferenceItems.Count >= 2)
+                {
+                    var row2Item = store.ConferenceItems[1];
+                    var row1Item = store.ConferenceItems[0];
+                    store.HoveredItem = row2Item;
+                    win.UpdateInspectedDetailAndSpineSmoothly();
+                    var firstOpenVisible = win._detailCardSlot?.Visibility == Visibility.Visible;
+
+                    store.HoveredItem = row1Item;
+                    win.UpdateInspectedDetailAndSpineSmoothly();
+                    var switchedCard = win._detailCardSlot?.Content as UIElement;
+                    Check(firstOpenVisible &&
+                          win._detailCardSlot?.Visibility == Visibility.Visible &&
+                          switchedCard != null &&
+                          Math.Abs(switchedCard.Opacity - 1.0) < 0.01,
+                        "Sliding from Row 2 to Row 1 while Detail Card is open must keep Detail Card rock-steady at Opacity 1.0 without re-entrance flash");
+                }
+
                 if (failures.Count > 0)
                 {
                     foreach (var f in failures) Console.Error.WriteLine($"FAIL: {f}");
                     return 1;
                 }
 
-                Console.WriteLine("PASS [11/11] PaperPulse for Windows window mechanics & multi-monitor recovery verified.");
+                Console.WriteLine("PASS [12/12] PaperPulse for Windows window mechanics, hover stability & multi-monitor recovery verified.");
                 return 0;
             }
             finally

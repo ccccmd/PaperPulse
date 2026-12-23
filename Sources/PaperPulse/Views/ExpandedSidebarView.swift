@@ -858,7 +858,6 @@ public struct ExpandedSidebarView: View {
                     ZStack {
                         if isHovered || (isActive && interactionState.hoveredRowID == nil) {
                             slidingFrostedPill
-                                .matchedGeometryEffect(id: "SlidingHoverPill", in: hoverNamespace)
                         }
                     }
                 )
@@ -867,13 +866,13 @@ public struct ExpandedSidebarView: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 10)
             .onHover { inside in
-                withAnimation(GlassTheme.quintOutAnimation) {
-                    if inside {
-                        interactionState.hoveredRowID = rowKey
-                    } else if interactionState.hoveredRowID == rowKey {
-                        interactionState.hoveredRowID = nil
-                    }
-                }
+                interactionState.handleRowHoverChanged(
+                    inside: inside,
+                    rowKey: rowKey,
+                    item: nil,
+                    horizonDays: nil,
+                    in: store
+                )
             }
 
             // V2 Temporal Horizon Optical Spine + Sub-Tree
@@ -907,11 +906,26 @@ public struct ExpandedSidebarView: View {
                             let isShowingAll = store.showAllItemsInSections.contains(section) || isSearching
                             let defaultCap = 50
                             let displayed = isShowingAll ? items : Array(items.prefix(defaultCap))
-                            LazyVStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 0) {
                                 ForEach(displayed) { item in
                                     venueTreeRow(item: item, section: section)
                                 }
                             }
+                            .background(
+                                ZStack {
+                                    if let activeHoverKey = interactionState.hoveredRowID,
+                                       activeHoverKey.hasPrefix("\(section.rawValue)-") {
+                                        slidingFrostedPill
+                                            .matchedGeometryEffect(
+                                                id: activeHoverKey,
+                                                in: hoverNamespace,
+                                                properties: .frame,
+                                                isSource: false
+                                            )
+                                            .allowsHitTesting(false)
+                                    }
+                                }
+                            )
                             if items.count > defaultCap && !isSearching {
                                 Button {
                                     HapticEngine.subtleTick()
@@ -1064,17 +1078,22 @@ public struct ExpandedSidebarView: View {
         let maskPersonal = store.isPrivacyMaskActive && item.category == .personalRevision
 
         let watched = store.isWatched(item)
-        let showQuickWatch = item.category != .personalRevision && (watched || isHovered)
+        let supportsQuickWatch = item.category != .personalRevision
+        let watchVisible = supportsQuickWatch && (watched || isHovered)
 
         HStack(spacing: 5) {
             Button {
                 HapticEngine.subtleTick()
-                withAnimation(GlassTheme.quintOutAnimation) {
+                let wasCardVisible = (store.inspectedItem != nil)
+                withAnimation(.easeOut(duration: 0.18)) {
                     if store.pinnedItem?.id == item.id {
                         store.pinnedItem = nil
                     } else {
                         store.pinnedItem = item
-                        interactionState.triggerDetailChoreography(for: item.id)
+                        interactionState.triggerDetailChoreography(
+                            for: item.id,
+                            wasCardAlreadyVisible: wasCardVisible
+                        )
                     }
                 }
             } label: {
@@ -1192,10 +1211,10 @@ public struct ExpandedSidebarView: View {
             }
             .buttonStyle(.plain)
 
-            if showQuickWatch {
+            if supportsQuickWatch {
                 Button {
                     HapticEngine.subtleTick()
-                    withAnimation(GlassTheme.quintOutAnimation) {
+                    withAnimation(.easeOut(duration: 0.16)) {
                         store.toggleWatch(item)
                     }
                 } label: {
@@ -1206,6 +1225,9 @@ public struct ExpandedSidebarView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(GlassPressButtonStyle())
+                .opacity(watchVisible ? 1.0 : 0.0)
+                .allowsHitTesting(watchVisible)
+                .accessibilityHidden(!watchVisible)
                 .help(watched ? "取消关注 \(item.abbr)" : "一键关注 \(item.abbr)")
             }
         }
@@ -1213,17 +1235,17 @@ public struct ExpandedSidebarView: View {
         .padding(.vertical, 6)
         .background(
             ZStack {
-                if isHovered {
-                    slidingFrostedPill
-                        .matchedGeometryEffect(id: "SlidingHoverPill", in: hoverNamespace)
-                } else if isPinned {
+                Color.clear
+                    .matchedGeometryEffect(id: rowKey, in: hoverNamespace, isSource: true)
+
+                if !isHovered && isPinned {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(GlassTheme.emerald.opacity(0.13))
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .strokeBorder(GlassTheme.emerald.opacity(0.45), lineWidth: 0.85)
                         )
-                } else if urgent {
+                } else if !isHovered && urgent {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(
                             LinearGradient(
@@ -1238,24 +1260,17 @@ public struct ExpandedSidebarView: View {
                 }
             }
         )
+        .padding(.vertical, 1.5)
+        .contentShape(Rectangle())
         .onHover { inside in
-            withAnimation(GlassTheme.quintOutAnimation) {
-                if inside {
-                    interactionState.hoveredRowID = rowKey
-                    if let d = item.targetDate {
-                        interactionState.hoveredRowHorizonDays = max(0, d.timeIntervalSince(store.now) / 86400.0)
-                    } else {
-                        interactionState.hoveredRowHorizonDays = nil
-                    }
-                    store.hoveredItem = item
-                    if store.pinnedItem == nil {
-                        interactionState.triggerDetailChoreography(for: item.id)
-                    }
-                } else if interactionState.hoveredRowID == rowKey {
-                    interactionState.hoveredRowID = nil
-                    interactionState.hoveredRowHorizonDays = nil
-                }
-            }
+            let horizonDays = item.targetDate.map { max(0.0, $0.timeIntervalSince(store.now) / 86400.0) }
+            interactionState.handleRowHoverChanged(
+                inside: inside,
+                rowKey: rowKey,
+                item: item,
+                horizonDays: horizonDays,
+                in: store
+            )
         }
     }
 

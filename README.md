@@ -134,12 +134,12 @@ PaperPulse/
 │   │   ├── Models/ & Services/         # 时区引擎、防碰撞录用率映射、转投接力、PDFKit 监测与 EventKit/ICS 服务
 │   │   └── Resources/                  # 双端共享离线种子库 (391 会议 + 323 录用率 + 149 期刊 + 全学科特刊)
 │   ├── PaperPulse/                     # 透明穿透 NSPanel、磁吸贴边、毛玻璃双岛视图与顶部状态栏控制器
-│   └── PaperPulseTestRunner/           # macOS 69 项核心、开机自启自愈、撞期/备份/撤销、隐私脱敏、多屏几何与日历/动效测试套件
+│   └── PaperPulseTestRunner/           # macOS 72 项核心、零抖动悬停、开机自启自愈、撞期/备份/撤销、隐私脱敏与多屏日历测试套件
 ├── windows/                            # Windows 10/11 原生实现 (.NET 8 + WPF + Win32)
 │   ├── PaperPulse.sln                  # Visual Studio / dotnet 解决方案
 │   ├── PaperPulse.Core/                # 跨平台核心业务引擎（直接内嵌同源 Resources/*.json 资源）
 │   ├── PaperPulse.Windows/             # WPF 透明分层悬浮双岛、Win32 热键/置底/DPI 互操作、系统托盘与 2x 分享卡渲染
-│   ├── PaperPulse.Tests/               # Windows 95 项核心、开机自启自愈、撞期/备份/撤销、隐私脱敏与多屏几何断言自动化测试套件
+│   ├── PaperPulse.Tests/               # Windows 98 项核心、零抖动悬停、开机自启自愈、撞期/备份/撤销与多屏几何断言测试套件
 │   └── scripts/
 │       ├── build_windows.ps1           # Windows 一键编译、测试、窗口几何自检、快照渲染与单文件 .exe 打包脚本
 │       └── generate_icon.py            # Windows 多分辨率 AppIcon.ico 心电脉搏图标生成脚本
@@ -150,13 +150,13 @@ PaperPulse/
 ### 运行双平台自动化测试
 
 ```bash
-# macOS 端：69 项核心、开机自启自愈、撞期雷达、跨机备份/撤销、隐私脱敏、多屏召唤与学术日历测试 + 16 项窗口几何自检
+# macOS 端：72 项核心、零抖动悬停、开机自启自愈、撞期雷达、跨机备份/撤销、隐私脱敏与日历测试 + 18 项窗口与悬停自检
 swift run PaperPulseTestRunner
 ./dist/PaperPulse.app/Contents/MacOS/PaperPulse --verify-window-mechanics
 ```
 
 ```powershell
-# Windows 端：95 项核心、开机自启自愈、撞期雷达、跨机备份/撤销、隐私脱敏、多屏召唤与学术日历断言 + 11 项 WPF 窗口几何自检
+# Windows 端：98 项核心、零抖动悬停、开机自启自愈、撞期雷达、跨机备份/撤销、隐私脱敏与日历断言 + 12 项 WPF 窗口与悬停自检
 dotnet run --project windows/PaperPulse.Tests -c Release
 ./dist/win-x64/PaperPulse.exe --verify-window-mechanics
 ```

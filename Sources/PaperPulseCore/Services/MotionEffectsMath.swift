@@ -221,3 +221,64 @@ public enum MotionEffectsMath {
         )
     }
 }
+
+// MARK: - Anti-Jitter Hover Handoff & Detail Transition Policy (Shared 1:1 Across macOS & Windows)
+
+public struct DetailChoreographyDecision: Sendable, Equatable {
+    /// 是否执行整张详情卡从透明+偏移滑入的三段式入场动效（仅当详情卡此前未展开时为 true；已展开跨行滑移时必须为 false 以杜绝整卡闪烁跳变）
+    public let shouldPlayFullCardEntrance: Bool
+    /// 已展开状态下跨行切换时，是否仅对折线/柱状图做柔和原位过渡
+    public let shouldGlideChartInPlace: Bool
+}
+
+public enum HoverTransitionPolicy {
+    /// 行与行之间滑移交接的防闪烁保护窗口（毫秒）：在此窗口内从第 2 行滑向第 1 行绝不经过 `nil` 空态
+    public static let rowHandoffGraceMilliseconds: Int = 55
+    /// 鼠标离开列表与详情卡双岛后的临时预览收起延迟（毫秒）
+    public static let transientDetailDismissMilliseconds: Int = 140
+
+    public static func decideDetailChoreography(
+        previousChoreographedItemID: String?,
+        newItemID: String,
+        wasDetailCardVisible: Bool,
+        dynamicEffectsEnabled: Bool
+    ) -> DetailChoreographyDecision {
+        guard dynamicEffectsEnabled else {
+            return DetailChoreographyDecision(
+                shouldPlayFullCardEntrance: false,
+                shouldGlideChartInPlace: false
+            )
+        }
+        guard previousChoreographedItemID != newItemID else {
+            return DetailChoreographyDecision(
+                shouldPlayFullCardEntrance: false,
+                shouldGlideChartInPlace: false
+            )
+        }
+        if wasDetailCardVisible {
+            return DetailChoreographyDecision(
+                shouldPlayFullCardEntrance: false,
+                shouldGlideChartInPlace: true
+            )
+        }
+        return DetailChoreographyDecision(
+            shouldPlayFullCardEntrance: true,
+            shouldGlideChartInPlace: false
+        )
+    }
+
+    public static func shouldClearHoveredKeyAfterGrace(
+        currentHoveredKey: String?,
+        exitedKey: String
+    ) -> Bool {
+        currentHoveredKey == exitedKey
+    }
+
+    public static func shouldDismissTransientDetail(
+        hasPinnedItem: Bool,
+        currentHoveredRowID: String?,
+        isCursorInsideDetailCard: Bool
+    ) -> Bool {
+        !hasPinnedItem && currentHoveredRowID == nil && !isCursorInsideDetailCard
+    }
+}

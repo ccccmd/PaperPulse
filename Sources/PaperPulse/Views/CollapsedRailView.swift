@@ -230,9 +230,7 @@ public struct CollapsedRailView: View {
             }
             .buttonStyle(.plain)
             .onHover { inside in
-                withAnimation(.easeOut(duration: 0.16)) {
-                    interactionState.hoveredRailKey = inside ? "ring" : (interactionState.hoveredRailKey == "ring" ? nil : interactionState.hoveredRailKey)
-                }
+                interactionState.handleRailHoverChanged(inside: inside, key: "ring")
             }
         } else {
             LiveECGPulseBadgeView(
@@ -277,9 +275,9 @@ public struct CollapsedRailView: View {
                     Image(systemName: symbol)
                         .font(.system(size: 13.5, weight: isActive ? .semibold : .medium))
                         .foregroundStyle(isActive ? GlassTheme.emerald : GlassTheme.textPrimary.opacity(isHovered ? 1.0 : 0.76))
+                        .scaleEffect(isHovered ? 1.07 : 1.0)
                 }
                 .frame(width: 36, height: 34)
-                .scaleEffect(isHovered ? 1.07 : 1.0)
 
                 if hasDot {
                     Circle()
@@ -293,13 +291,7 @@ public struct CollapsedRailView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(tooltipInfo(for: key)?.title ?? key)
         .onHover { inside in
-            withAnimation(.easeOut(duration: 0.16)) {
-                if inside {
-                    interactionState.hoveredRailKey = key
-                } else if interactionState.hoveredRailKey == key {
-                    interactionState.hoveredRailKey = nil
-                }
-            }
+            interactionState.handleRailHoverChanged(inside: inside, key: key)
         }
     }
 
@@ -326,6 +318,8 @@ public struct CollapsedRailView: View {
                 .padding(.vertical, 6.5)
             }
             .offset(y: info.yOffset)
+            .animation(.easeOut(duration: 0.16), value: info.yOffset)
+            .allowsHitTesting(false)
             .transition(.opacity.combined(with: .scale(scale: 0.95)))
         }
     }

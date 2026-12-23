@@ -3,6 +3,13 @@ import SwiftUI
 import Carbon
 import PaperPulseCore
 
+/// 独立的高频光标镜面折射坐标状态（仅由玻璃边框光学层订阅，彻底隔离 `mouseMoved` 对 50+ 列表行与详情卡的无效重渲染）
+@MainActor
+public final class CursorOpticsState: ObservableObject {
+    @Published public var cursorCanvasPoint: CGPoint?
+    public init() {}
+}
+
 @MainActor
 public final class PanelInteractionState: ObservableObject {
     public static let canvasWidth: CGFloat = 676
@@ -13,7 +20,9 @@ public final class PanelInteractionState: ObservableObject {
     public static let dockedEdgeGap: CGFloat = 6
     public static let magneticSnapZone: CGFloat = 46
 
-    @Published public var interactiveRects: [CGRect] = []
+    /// 仅供 AppKit `PassthroughHostingView.hitTest` 与自动缩回定时器读取（绝不标记 `@Published`，防止详情卡高度变化引发级联重绘循环）
+    public var interactiveRects: [CGRect] = []
+    public let cursorOptics = CursorOpticsState()
     public var domainPopoverButtonRect: CGRect = .zero
     public var domainPopoverMenuRect: CGRect = .zero
     @Published public var flipDetailToLeft: Bool = false
@@ -33,7 +42,10 @@ public final class PanelInteractionState: ObservableObject {
     @Published public var detailHeroDigitProgress: Double = 1.0
 
     // Dynamic Spatial Optics, Live ECG & Celebration Confetti State
-    @Published public var cursorCanvasPoint: CGPoint?
+    public var cursorCanvasPoint: CGPoint? {
+        get { cursorOptics.cursorCanvasPoint }
+        set { cursorOptics.cursorCanvasPoint = newValue }
+    }
     @Published public var isPanelVisibleForMotion: Bool = true
     @Published public var activeCelebrationStart: Date?
     @Published public var activeCelebrationSeeds: [CelebrationParticleSeed] = []
@@ -42,8 +54,14 @@ public final class PanelInteractionState: ObservableObject {
     public var fixedMotionSnapshotPhase: Double?
     public var fixedCelebrationSnapshotElapsed: Double?
     private var digitRollTask: Task<Void, Never>?
+    private var chartRevealTask: Task<Void, Never>?
+    private var heroUnblurTask: Task<Void, Never>?
     private var celebrationCleanupTask: Task<Void, Never>?
     private var ignitionCleanupTask: Task<Void, Never>?
+    private var rowHoverClearTask: Task<Void, Never>?
+    private var railHoverClearTask: Task<Void, Never>?
+    private var transientDetailDismissTask: Task<Void, Never>?
+    private var edgeHandleHoverTask: Task<Void, Never>?
 
     @Published public var hoveredRailKey: String?
     @Published public var hoveredRowID: String?
@@ -129,19 +147,25 @@ public final class PanelInteractionState: ObservableObject {
 
     public func updateCursorCanvasPoint(_ pt: CGPoint?) {
         guard isDynamicEffectsEnabled else {
-            if cursorCanvasPoint != nil { cursorCanvasPoint = nil }
+            if cursorOptics.cursorCanvasPoint != nil { cursorOptics.cursorCanvasPoint = nil }
             return
         }
-        if let pt, let prev = cursorCanvasPoint {
-            if hypot(pt.x - prev.x, pt.y - prev.y) < 2.2 { return }
+        if let pt, let prev = cursorOptics.cursorCanvasPoint {
+            if hypot(pt.x - prev.x, pt.y - prev.y) < 2.5 { return }
         }
-        cursorCanvasPoint = pt
+        cursorOptics.cursorCanvasPoint = pt
     }
 
     public func invalidateTimers() {
         digitRollTask?.cancel()
+        chartRevealTask?.cancel()
+        heroUnblurTask?.cancel()
         celebrationCleanupTask?.cancel()
         ignitionCleanupTask?.cancel()
+        rowHoverClearTask?.cancel()
+        railHoverClearTask?.cancel()
+        transientDetailDismissTask?.cancel()
+        edgeHandleHoverTask?.cancel()
         autoHideTimer?.invalidate()
         autoHideTimer = nil
         if let monitor = globalMouseDownMonitor {
@@ -838,10 +862,131 @@ public final class PanelInteractionState: ObservableObject {
         UserDefaults.standard.set(true, forKey: "paperpulse.win.hasSavedOrigin")
     }
 
-    // MARK: - 3-Stage Staggered Detail Card Settle Choreography
+    // MARK: - Anti-Jitter Hover Handoff & 3-Stage Detail Card Choreography
 
-    public func triggerDetailChoreography(for itemID: String) {
-        if !isDynamicEffectsEnabled || disableDetailAnimationForSnapshots || GlassTheme.useInWindowPreviewMaterial {
+    /// 零抖动列表/月历行悬停进入：立即接管上一行的 `hoveredRowID`（不经由 `nil` 闪断），且对已展开的详情卡保持原位平滑刷新
+    public func handleRowHoverChanged(
+        inside: Bool,
+        rowKey: String,
+        item: TrackedDisplayItem?,
+        horizonDays: Double?,
+        in store: CCFDataStore
+    ) {
+        if inside {
+            rowHoverClearTask?.cancel()
+            transientDetailDismissTask?.cancel()
+
+            let wasDetailCardVisible = (store.inspectedItem != nil)
+            if hoveredRowID != rowKey || hoveredRowHorizonDays != horizonDays {
+                withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.18)) {
+                    hoveredRowID = rowKey
+                    hoveredRowHorizonDays = horizonDays
+                }
+            }
+            if let item, store.hoveredItem?.id != item.id {
+                store.hoveredItem = item
+                if store.pinnedItem == nil {
+                    triggerDetailChoreography(
+                        for: item.id,
+                        wasCardAlreadyVisible: wasDetailCardVisible
+                    )
+                }
+            }
+        } else {
+            guard hoveredRowID == rowKey else { return }
+            rowHoverClearTask?.cancel()
+            let graceNs = UInt64(HoverTransitionPolicy.rowHandoffGraceMilliseconds) * 1_000_000
+            rowHoverClearTask = Task { @MainActor [weak self, weak store] in
+                try? await Task.sleep(nanoseconds: graceNs)
+                guard !Task.isCancelled, let self else { return }
+                if HoverTransitionPolicy.shouldClearHoveredKeyAfterGrace(
+                    currentHoveredKey: self.hoveredRowID,
+                    exitedKey: rowKey
+                ) {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        self.hoveredRowID = nil
+                        self.hoveredRowHorizonDays = nil
+                    }
+                    if let store {
+                        self.scheduleTransientDetailDismissCheck(in: store)
+                    }
+                }
+            }
+        }
+    }
+
+    public func handleCursorInsideDetailCardChanged(_ inside: Bool, in store: CCFDataStore) {
+        isCursorInsideDetailCard = inside
+        if inside {
+            transientDetailDismissTask?.cancel()
+        } else {
+            scheduleTransientDetailDismissCheck(in: store)
+        }
+    }
+
+    private func scheduleTransientDetailDismissCheck(in store: CCFDataStore) {
+        transientDetailDismissTask?.cancel()
+        guard store.pinnedItem == nil else { return }
+        let delayNs = UInt64(HoverTransitionPolicy.transientDetailDismissMilliseconds) * 1_000_000
+        transientDetailDismissTask = Task { @MainActor [weak self, weak store] in
+            try? await Task.sleep(nanoseconds: delayNs)
+            guard !Task.isCancelled, let self, let store else { return }
+            if HoverTransitionPolicy.shouldDismissTransientDetail(
+                hasPinnedItem: store.pinnedItem != nil,
+                currentHoveredRowID: self.hoveredRowID,
+                isCursorInsideDetailCard: self.isCursorInsideDetailCard
+            ) {
+                self.activeChoreographedItemID = nil
+                withAnimation(.easeOut(duration: 0.16)) {
+                    store.hoveredItem = nil
+                }
+            }
+        }
+    }
+
+    /// 窄胶囊图标平滑悬停交接（跨越 9pt 图标间距时悬浮气泡平滑纵移，绝不闪烁重建）
+    public func handleRailHoverChanged(inside: Bool, key: String) {
+        if inside {
+            railHoverClearTask?.cancel()
+            if hoveredRailKey != key {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    hoveredRailKey = key
+                }
+            }
+        } else if hoveredRailKey == key {
+            railHoverClearTask?.cancel()
+            railHoverClearTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                guard !Task.isCancelled, let self, self.hoveredRailKey == key else { return }
+                withAnimation(.easeOut(duration: 0.14)) {
+                    self.hoveredRailKey = nil
+                }
+            }
+        }
+    }
+
+    public func handleEdgePeekHoverChanged(_ inside: Bool) {
+        isHoveringEdgeHandle = inside
+        edgeHandleHoverTask?.cancel()
+        if inside {
+            edgeHandleHoverTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                guard !Task.isCancelled, let self, self.isHoveringEdgeHandle else { return }
+                self.untuckFromEdge(fromHover: true)
+            }
+        }
+    }
+
+    public func triggerDetailChoreography(for itemID: String, wasCardAlreadyVisible: Bool = false) {
+        let canAnimate = isDynamicEffectsEnabled && !disableDetailAnimationForSnapshots && !GlassTheme.useInWindowPreviewMaterial
+        let decision = HoverTransitionPolicy.decideDetailChoreography(
+            previousChoreographedItemID: activeChoreographedItemID,
+            newItemID: itemID,
+            wasDetailCardVisible: wasCardAlreadyVisible,
+            dynamicEffectsEnabled: canAnimate
+        )
+
+        if !canAnimate {
             activeChoreographedItemID = itemID
             detailStage1CardSettled = true
             detailStage2HeroUnblurred = true
@@ -853,6 +998,20 @@ public final class PanelInteractionState: ObservableObject {
         activeChoreographedItemID = itemID
         hoveredChartYear = nil
         digitRollTask?.cancel()
+        heroUnblurTask?.cancel()
+        chartRevealTask?.cancel()
+
+        if decision.shouldGlideChartInPlace {
+            // Detail Card island is ALREADY open: keep card frame & hero numerals 100% rock-steady (zero opacity/offset/blur bounce!)
+            detailStage1CardSettled = true
+            detailStage2HeroUnblurred = true
+            detailHeroDigitProgress = 1.0
+            detailStage3ChartTrim = 0.46
+            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.22)) {
+                detailStage3ChartTrim = 1.0
+            }
+            return
+        }
 
         detailStage1CardSettled = false
         detailStage2HeroUnblurred = false
@@ -863,12 +1022,12 @@ public final class PanelInteractionState: ObservableObject {
             detailStage1CardSettled = true
         }
 
-        // Smooth 60fps Ease-Out-Expo rolling odometer for primary countdown digits
+        // Smooth 60fps Ease-Out-Expo rolling odometer for primary countdown digits on initial card entrance
         digitRollTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 35_000_000)
-            guard let self, self.activeChoreographedItemID == itemID else { return }
+            guard !Task.isCancelled, let self, self.activeChoreographedItemID == itemID else { return }
             let start = ProcessInfo.processInfo.systemUptime
-            let dur = 0.28
+            let dur = 0.26
             while !Task.isCancelled {
                 let elapsed = ProcessInfo.processInfo.systemUptime - start
                 let t = min(1.0, max(0.0, elapsed / dur))
@@ -879,18 +1038,18 @@ public final class PanelInteractionState: ObservableObject {
             self.detailHeroDigitProgress = 1.0
         }
 
-        Task { @MainActor [weak self] in
+        heroUnblurTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 45_000_000)
-            guard let self, self.activeChoreographedItemID == itemID else { return }
-            withAnimation(.easeOut(duration: 0.22)) {
+            guard !Task.isCancelled, let self, self.activeChoreographedItemID == itemID else { return }
+            withAnimation(.easeOut(duration: 0.20)) {
                 self.detailStage2HeroUnblurred = true
             }
         }
 
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 85_000_000)
-            guard let self, self.activeChoreographedItemID == itemID else { return }
-            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.46)) {
+        chartRevealTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            guard !Task.isCancelled, let self, self.activeChoreographedItemID == itemID else { return }
+            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.42)) {
                 self.detailStage3ChartTrim = 1.0
             }
         }
@@ -1293,11 +1452,13 @@ public final class FloatingGlassPanel: NSPanel {
                    !QuickCommandParser.isCommandInput(store.searchText) {
                     let delta = (event.keyCode == 125) ? 1 : -1
                     let subTab = interactionState?.journalSubTab ?? 0
+                    let wasCardVisible = (store.inspectedItem != nil)
                     HapticEngine.subtleTick()
-                    withAnimation(GlassTheme.quintOutAnimation) {
-                        if let nextItem = store.moveKeyboardSelection(delta: delta, journalSubTab: subTab) {
-                            interactionState?.triggerDetailChoreography(for: nextItem.id)
-                        }
+                    if let nextItem = store.moveKeyboardSelection(delta: delta, journalSubTab: subTab) {
+                        interactionState?.triggerDetailChoreography(
+                            for: nextItem.id,
+                            wasCardAlreadyVisible: wasCardVisible
+                        )
                     }
                     return
                 }

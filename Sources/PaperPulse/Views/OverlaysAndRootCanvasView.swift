@@ -63,7 +63,9 @@ public struct RootDesktopGlassCanvasView: View {
         )
         .coordinateSpace(name: "WindowCanvas")
         .onPreferenceChange(InteractiveGlassRectsKey.self) { rects in
-            interactionState.interactiveRects = rects
+            if interactionState.interactiveRects != rects {
+                interactionState.interactiveRects = rects
+            }
         }
         .onPreferenceChange(DomainPopoverButtonRectKey.self) { rect in
             interactionState.domainPopoverButtonRect = rect
@@ -85,17 +87,7 @@ public struct RootDesktopGlassCanvasView: View {
             )
             .padding(.top, 38)
             .onHover { inside in
-                interactionState.isCursorInsideDetailCard = inside
-                if !inside && store.pinnedItem == nil {
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 140_000_000)
-                        if !interactionState.isCursorInsideDetailCard && store.pinnedItem == nil {
-                            withAnimation(.easeOut(duration: 0.18)) {
-                                store.hoveredItem = nil
-                            }
-                        }
-                    }
-                }
+                interactionState.handleCursorInsideDetailCardChanged(inside, in: store)
             }
             .transition(
                 .opacity.combined(
@@ -1165,15 +1157,7 @@ public struct EdgePeekHandleView: View {
         .accessibilityLabel("展开 PaperPulse 悬浮侧边栏")
         .offset(x: peekShift)
         .onHover { inside in
-            interactionState.isHoveringEdgeHandle = inside
-            if inside {
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 120_000_000)
-                    if interactionState.isHoveringEdgeHandle {
-                        interactionState.untuckFromEdge(fromHover: true)
-                    }
-                }
-            }
+            interactionState.handleEdgePeekHoverChanged(inside)
         }
         .help("鼠标移入或点击展开 PaperPulse")
     }

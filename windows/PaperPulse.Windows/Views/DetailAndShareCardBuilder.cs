@@ -29,11 +29,13 @@ namespace PaperPulse.Windows.Views
             Action<string, string>? onBalloonNotify,
             bool isStaticShareRender = false,
             bool animateEntrance = false,
-            bool flipDetailToLeft = true)
+            bool flipDetailToLeft = true,
+            bool animateChartInPlace = false)
         {
             var isSprinting = store.IsSprinting(item);
             var rim = isSprinting ? GlassTheme.LockAmberColor : GlassTheme.EmeraldColor;
-            var runAnim = animateEntrance && !isStaticShareRender && store.Preferences.EnableDynamicEffects;
+            var runEntranceAnim = animateEntrance && !isStaticShareRender && store.Preferences.EnableDynamicEffects;
+            var runChartAnim = (animateEntrance || animateChartInPlace) && !isStaticShareRender && store.Preferences.EnableDynamicEffects;
 
             var rootStack = new StackPanel
             {
@@ -44,8 +46,8 @@ namespace PaperPulse.Windows.Views
             // 1. Header
             rootStack.Children.Add(BuildCardHeader(item, store, isStaticShareRender, onRequestRebuild));
 
-            // 2. Hero Countdown (with Stage-2 focus unblur & rolling odometer)
-            var hero = BuildHeroCountdown(item, store, isStaticShareRender, onRequestRebuild, runAnim);
+            // 2. Hero Countdown (Stage-2 focus unblur & rolling odometer only on initial card entrance; rock-steady during in-place row skimming!)
+            var hero = BuildHeroCountdown(item, store, isStaticShareRender, onRequestRebuild, runEntranceAnim);
             hero.Margin = new Thickness(0, 11, 0, 0);
             rootStack.Children.Add(hero);
 
@@ -79,7 +81,13 @@ namespace PaperPulse.Windows.Views
             // 5. 5-Year Acceptance Sparkline OR Submission Journey Timeline OR Journal Block
             if (item.AcceptanceHistory.Count > 0)
             {
-                var chart = BuildAcceptanceSparklineChart(item, hoveredChartYear, onHoverChartYear, isStaticShareRender, runAnim);
+                var chart = BuildAcceptanceSparklineChart(
+                    item,
+                    hoveredChartYear,
+                    onHoverChartYear,
+                    isStaticShareRender,
+                    runChartAnim,
+                    inPlaceGlideOnly: animateChartInPlace && !animateEntrance);
                 chart.Margin = new Thickness(0, 10, 0, 0);
                 rootStack.Children.Add(chart);
             }
@@ -161,7 +169,7 @@ namespace PaperPulse.Windows.Views
                 accentRim: rim,
                 registerOptics: !isStaticShareRender);
 
-            if (runAnim)
+            if (runEntranceAnim)
             {
                 var quintOut = new QuinticEase { EasingMode = EasingMode.EaseOut };
                 var scale = new ScaleTransform(0.965, 0.965);
@@ -797,7 +805,8 @@ namespace PaperPulse.Windows.Views
             int? hoveredChartYear,
             Action<int?> onHoverChartYear,
             bool isStaticShareRender,
-            bool animateDraw = false)
+            bool animateDraw = false,
+            bool inPlaceGlideOnly = false)
         {
             var points = item.AcceptanceHistory.TakeLast(6).ToList();
             var activeYear = hoveredChartYear ?? points.LastOrDefault()?.Year;
@@ -809,23 +818,25 @@ namespace PaperPulse.Windows.Views
 
             var outer = new StackPanel { Orientation = Orientation.Vertical };
 
-            // Header row with white pill tooltip
+            // Header row with white pill tooltip (updated in-place on bar hover without rebuilding Detail Card!)
             var hdr = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 7) };
+            TextBlock? tooltipTextBlock = null;
             if (activePoint != null)
             {
+                tooltipTextBlock = new TextBlock
+                {
+                    Text = $"{activePoint.Year} · {activePoint.RatePercentText} ({activePoint.Accepted}/{activePoint.Submitted})",
+                    FontFamily = GlassTheme.UiFont,
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = GlassTheme.BlackAlpha(0.88)
+                };
                 var pill = new Border
                 {
                     CornerRadius = new CornerRadius(9),
                     Background = GlassTheme.WhiteAlpha(0.95),
                     Padding = new Thickness(7.5, 1.8, 7.5, 2.0),
-                    Child = new TextBlock
-                    {
-                        Text = $"{activePoint.Year} · {activePoint.RatePercentText} ({activePoint.Accepted}/{activePoint.Submitted})",
-                        FontFamily = GlassTheme.UiFont,
-                        FontSize = 9.5,
-                        FontWeight = FontWeights.Bold,
-                        Foreground = GlassTheme.BlackAlpha(0.88)
-                    }
+                    Child = tooltipTextBlock
                 };
                 DockPanel.SetDock(pill, Dock.Right);
                 hdr.Children.Add(pill);
@@ -855,7 +866,46 @@ namespace PaperPulse.Windows.Views
                 Background = Brushes.Transparent
             };
 
+            var selBarFill = new LinearGradientBrush(GlassTheme.EmeraldColor, GlassTheme.EmeraldDeepColor, 90);
+            selBarFill.Freeze();
+            var idleBarFill = new LinearGradientBrush(Color.FromArgb(36, 255, 255, 255), Color.FromArgb(18, 255, 255, 255), 90);
+            idleBarFill.Freeze();
+
             var coords = new Point[points.Count];
+            var barBorders = new Border[points.Count];
+            var yrLabels = new TextBlock[points.Count];
+            Ellipse? activeDot = null;
+            var currentSelectedYear = activePoint?.Year;
+
+            void SelectYearInPlace(int year)
+            {
+                if (currentSelectedYear == year) return;
+                currentSelectedYear = year;
+                var targetIdx = points.FindIndex(p => p.Year == year);
+                if (targetIdx < 0) return;
+
+                var targetPt = points[targetIdx];
+                if (tooltipTextBlock != null)
+                {
+                    tooltipTextBlock.Text = $"{targetPt.Year} · {targetPt.RatePercentText} ({targetPt.Accepted}/{targetPt.Submitted})";
+                }
+                for (var i = 0; i < points.Count; i++)
+                {
+                    var sel = (i == targetIdx);
+                    barBorders[i].Background = sel ? selBarFill : idleBarFill;
+                    yrLabels[i].FontWeight = sel ? FontWeights.Bold : FontWeights.Medium;
+                    yrLabels[i].Foreground = sel ? GlassTheme.TextPrimaryBrush : GlassTheme.TextMutedBrush;
+                }
+                if (activeDot != null)
+                {
+                    activeDot.BeginAnimation(UIElement.OpacityProperty, null);
+                    activeDot.Opacity = 1.0;
+                    Canvas.SetLeft(activeDot, coords[targetIdx].X - 3.75);
+                    Canvas.SetTop(activeDot, coords[targetIdx].Y - 3.75);
+                }
+                onHoverChartYear(year);
+            }
+
             for (var idx = 0; idx < points.Count; idx++)
             {
                 var pt = points[idx];
@@ -866,37 +916,27 @@ namespace PaperPulse.Windows.Views
                 var barX = slotX + (slotW - barW) * 0.5;
                 var barY = barAreaH - barH;
 
-                Brush barFill;
-                if (isSel)
-                {
-                    var g = new LinearGradientBrush(GlassTheme.EmeraldColor, GlassTheme.EmeraldDeepColor, 90);
-                    g.Freeze();
-                    barFill = g;
-                }
-                else
-                {
-                    var g = new LinearGradientBrush(Color.FromArgb(36, 255, 255, 255), Color.FromArgb(18, 255, 255, 255), 90);
-                    g.Freeze();
-                    barFill = g;
-                }
-
                 var barBorder = new Border
                 {
                     Width = barW,
                     Height = barH,
                     CornerRadius = new CornerRadius(5.5),
-                    Background = barFill,
+                    Background = isSel ? selBarFill : idleBarFill,
                     RenderTransformOrigin = new Point(0.5, 1.0)
                 };
+                barBorders[idx] = barBorder;
                 if (animateDraw)
                 {
-                    var barScale = new ScaleTransform(1.0, 0.06);
+                    var startScale = inPlaceGlideOnly ? 0.45 : 0.06;
+                    var durMs = inPlaceGlideOnly ? 210 : 350;
+                    var delayMs = inPlaceGlideOnly ? (idx * 14) : (85 + idx * 28);
+                    var barScale = new ScaleTransform(1.0, startScale);
                     barBorder.RenderTransform = barScale;
                     barScale.BeginAnimation(
                         ScaleTransform.ScaleYProperty,
-                        new DoubleAnimation(0.06, 1.0, TimeSpan.FromMilliseconds(350))
+                        new DoubleAnimation(startScale, 1.0, TimeSpan.FromMilliseconds(durMs))
                         {
-                            BeginTime = TimeSpan.FromMilliseconds(85 + idx * 28),
+                            BeginTime = TimeSpan.FromMilliseconds(delayMs),
                             EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut }
                         });
                 }
@@ -914,11 +954,12 @@ namespace PaperPulse.Windows.Views
                     Width = slotW,
                     TextAlignment = TextAlignment.Center
                 };
+                yrLabels[idx] = yrLabel;
                 Canvas.SetLeft(yrLabel, slotX);
                 Canvas.SetTop(yrLabel, barAreaH + 3);
                 canvas.Children.Add(yrLabel);
 
-                // Interactive hover zone per year bar
+                // Interactive hover zone per year bar (updates chart in-place with zero Detail Card rebuild!)
                 if (!isStaticShareRender)
                 {
                     var hitZone = new Border
@@ -926,10 +967,11 @@ namespace PaperPulse.Windows.Views
                         Width = slotW,
                         Height = chartH,
                         Background = GlassTheme.WhiteAlpha(0.002),
-                        Cursor = Cursors.Hand
+                        Cursor = Cursors.Hand,
+                        Tag = "Interactive"
                     };
                     var capturedYear = pt.Year;
-                    hitZone.MouseEnter += (_, _) => onHoverChartYear(capturedYear);
+                    hitZone.MouseEnter += (_, _) => SelectYearInPlace(capturedYear);
                     Canvas.SetLeft(hitZone, slotX);
                     Canvas.SetTop(hitZone, 0);
                     canvas.Children.Add(hitZone);
@@ -975,7 +1017,7 @@ namespace PaperPulse.Windows.Views
                 };
                 canvas.Children.Add(curvePath);
 
-                if (animateDraw)
+                if (animateDraw && !inPlaceGlideOnly)
                 {
                     var clipGeom = new RectangleGeometry(new Rect(0, -12, 0, chartH + 24));
                     curvePath.Clip = clipGeom;
@@ -1037,7 +1079,8 @@ namespace PaperPulse.Windows.Views
                 var selIdx = points.FindIndex(p => p.Year == activePoint?.Year);
                 if (selIdx >= 0)
                 {
-                    var dot = new Ellipse
+                    var waitForLaser = animateDraw && !inPlaceGlideOnly;
+                    activeDot = new Ellipse
                     {
                         Width = 7.5,
                         Height = 7.5,
@@ -1045,15 +1088,15 @@ namespace PaperPulse.Windows.Views
                         Stroke = GlassTheme.EmeraldDeepBrush,
                         StrokeThickness = 2,
                         IsHitTestVisible = false,
-                        Opacity = animateDraw ? 0.0 : 1.0
+                        Opacity = waitForLaser ? 0.0 : 1.0
                     };
-                    Canvas.SetLeft(dot, coords[selIdx].X - 3.75);
-                    Canvas.SetTop(dot, coords[selIdx].Y - 3.75);
-                    canvas.Children.Add(dot);
+                    Canvas.SetLeft(activeDot, coords[selIdx].X - 3.75);
+                    Canvas.SetTop(activeDot, coords[selIdx].Y - 3.75);
+                    canvas.Children.Add(activeDot);
 
-                    if (animateDraw)
+                    if (waitForLaser)
                     {
-                        dot.BeginAnimation(
+                        activeDot.BeginAnimation(
                             UIElement.OpacityProperty,
                             new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(140))
                             {

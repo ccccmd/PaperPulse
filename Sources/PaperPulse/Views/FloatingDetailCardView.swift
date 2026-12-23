@@ -396,10 +396,11 @@ public struct FloatingDetailCardView: View {
             ForEach(alerts) { alert in
                 Button {
                     HapticEngine.subtleTick()
-                    withAnimation(GlassTheme.quintOutAnimation) {
-                        if let target = store.focusDisplayItem(byID: alert.otherItemID) {
-                            interactionState.triggerDetailChoreography(for: target.id)
-                        }
+                    if let target = store.focusDisplayItem(byID: alert.otherItemID) {
+                        interactionState.triggerDetailChoreography(
+                            for: target.id,
+                            wasCardAlreadyVisible: true
+                        )
                     }
                 } label: {
                     HStack(spacing: 5) {
@@ -695,7 +696,10 @@ public struct FloatingDetailCardView: View {
                         if !isStaticShareRender {
                             HapticEngine.subtleTick()
                             store.jumpToRelayTarget(relay)
-                            interactionState.triggerDetailChoreography(for: relay.targetItemID)
+                            interactionState.triggerDetailChoreography(
+                                for: relay.targetItemID,
+                                wasCardAlreadyVisible: true
+                            )
                         }
                     } label: {
                         HStack(spacing: 4.5) {

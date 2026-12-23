@@ -829,13 +829,20 @@ namespace PaperPulse.Windows.Views
                 BorderBrush = baseBorder,
                 BorderThickness = new Thickness(0.8),
                 Padding = new Thickness(7, 5, 7, 5),
-                Margin = new Thickness(0, 0, 0, 4),
-                Cursor = Cursors.Hand,
-                Tag = "Interactive",
                 Child = grid
             };
 
-            rowBorder.MouseEnter += (_, _) =>
+            // Contiguous 0px-gap outer hit wrapper so sliding across agenda rows has zero hover dead-zone
+            var hitSlot = new Border
+            {
+                Background = Brushes.Transparent,
+                Padding = new Thickness(0, 2.0, 0, 2.0),
+                Cursor = Cursors.Hand,
+                Tag = "Interactive",
+                Child = rowBorder
+            };
+
+            hitSlot.MouseEnter += (_, _) =>
             {
                 if (!isPinned)
                 {
@@ -850,7 +857,7 @@ namespace PaperPulse.Windows.Views
                     store.HoveredItem = resolved;
                 }
             };
-            rowBorder.MouseLeave += (_, _) =>
+            hitSlot.MouseLeave += (_, _) =>
             {
                 if (!isPinned)
                 {
@@ -858,7 +865,7 @@ namespace PaperPulse.Windows.Views
                     rowBorder.BorderBrush = baseBorder;
                 }
             };
-            rowBorder.MouseLeftButtonUp += (_, e) =>
+            hitSlot.MouseLeftButtonUp += (_, e) =>
             {
                 e.Handled = true;
                 onClearChartHover();
@@ -866,7 +873,7 @@ namespace PaperPulse.Windows.Views
                 onRequestRebuild();
             };
 
-            return rowBorder;
+            return hitSlot;
         }
 
         private static FrameworkElement BuildEmptyMonthCard(

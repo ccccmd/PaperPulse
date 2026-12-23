@@ -283,6 +283,7 @@ public struct AcademicCalendarPulseView: View {
     private func monthGrid(snap: CalendarViewSnapshot) -> some View {
         let cells = snap.cells
         let rowCount = max(cells.count / 7, 0)
+        let selectedCell = cells.first(where: { $0.dayKey == snap.selectedDay })
 
         return VStack(spacing: 3) {
             ForEach(0..<rowCount, id: \.self) { row in
@@ -294,6 +295,31 @@ public struct AcademicCalendarPulseView: View {
                 }
             }
         }
+        .background(
+            ZStack {
+                if let sel = selectedCell {
+                    let lensFill = sel.hasAcceptedCelebration
+                        ? GlassTheme.rankAGold.opacity(0.24)
+                        : GlassTheme.emerald.opacity(0.20)
+                    let lensBorder = sel.hasAcceptedCelebration
+                        ? GlassTheme.rankAGold.opacity(0.82)
+                        : GlassTheme.emerald.opacity(0.78)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(lensFill)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(lensBorder, lineWidth: 1.05)
+                        )
+                        .matchedGeometryEffect(
+                            id: "cal-anchor-\(sel.id)",
+                            in: calendarNamespace,
+                            properties: .frame,
+                            isSource: false
+                        )
+                        .allowsHitTesting(false)
+                }
+            }
+        )
     }
 
     private func dayCellView(cell: CalendarGridCell, isSelected: Bool) -> some View {
@@ -363,10 +389,14 @@ public struct AcademicCalendarPulseView: View {
         return Button {
             HapticEngine.subtleTick()
             let previousID = store.pinnedItem?.id
-            withAnimation(GlassTheme.quintOutAnimation) {
+            let wasCardVisible = (store.inspectedItem != nil)
+            withAnimation(.easeOut(duration: 0.18)) {
                 store.selectCalendarDay(cell.dayKey, autoPinFirstEntry: true)
                 if let newID = store.pinnedItem?.id, newID != previousID {
-                    interactionState.triggerDetailChoreography(for: newID)
+                    interactionState.triggerDetailChoreography(
+                        for: newID,
+                        wasCardAlreadyVisible: wasCardVisible
+                    )
                 }
             }
         } label: {
@@ -398,33 +428,28 @@ public struct AcademicCalendarPulseView: View {
             .frame(height: 33)
             .background(
                 ZStack {
+                    Color.clear
+                        .matchedGeometryEffect(id: "cal-anchor-\(cell.id)", in: calendarNamespace, isSource: true)
+
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(isSelected ? Color.clear : fillStyle)
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .strokeBorder(isSelected ? Color.clear : borderColor, lineWidth: cell.isToday ? 1.0 : 0.75)
                         )
-
-                    if isSelected {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(fillStyle)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(borderColor, lineWidth: 1.05)
-                            )
-                            .matchedGeometryEffect(id: "SelectedCalendarDayLens", in: calendarNamespace)
-                    }
                 }
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { inside in
-            if inside {
-                interactionState.hoveredRowID = hoverKey
-            } else if interactionState.hoveredRowID == hoverKey {
-                interactionState.hoveredRowID = nil
-            }
+            interactionState.handleRowHoverChanged(
+                inside: inside,
+                rowKey: hoverKey,
+                item: nil,
+                horizonDays: nil,
+                in: store
+            )
         }
     }
 
@@ -545,8 +570,10 @@ public struct AcademicCalendarPulseView: View {
                         .foregroundStyle(GlassTheme.textMuted)
                         .padding(.vertical, 3)
                 } else {
-                    ForEach(snap.selectedDayEntries) { entry in
-                        agendaEntryRow(entry: entry, showDatePrefix: false)
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(snap.selectedDayEntries) { entry in
+                            agendaEntryRow(entry: entry, showDatePrefix: false)
+                        }
                     }
                 }
 
@@ -560,8 +587,10 @@ public struct AcademicCalendarPulseView: View {
                     }
                     .padding(.top, 4)
 
-                    ForEach(otherMonthEntries) { entry in
-                        agendaEntryRow(entry: entry, showDatePrefix: true)
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(otherMonthEntries) { entry in
+                            agendaEntryRow(entry: entry, showDatePrefix: true)
+                        }
                     }
                 } else if snap.monthEntries.isEmpty {
                     emptyMonthCard(hasAnyEntriesInScope: !snap.allEntries.isEmpty)
@@ -580,10 +609,14 @@ public struct AcademicCalendarPulseView: View {
 
         return Button {
             HapticEngine.subtleTick()
-            withAnimation(GlassTheme.quintOutAnimation) {
+            let wasCardVisible = (store.inspectedItem != nil)
+            withAnimation(.easeOut(duration: 0.18)) {
                 store.selectCalendarEntry(entry)
                 if let linkedID = entry.linkedDisplayItemID {
-                    interactionState.triggerDetailChoreography(for: linkedID)
+                    interactionState.triggerDetailChoreography(
+                        for: linkedID,
+                        wasCardAlreadyVisible: wasCardVisible
+                    )
                 }
             }
         } label: {
@@ -653,23 +686,19 @@ public struct AcademicCalendarPulseView: View {
                             )
                     )
             )
+            .padding(.vertical, 2.5)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { inside in
-            withAnimation(GlassTheme.quintOutAnimation) {
-                if inside {
-                    interactionState.hoveredRowID = rowKey
-                    if let resolved = store.resolveDisplayItem(byID: entry.linkedDisplayItemID) {
-                        store.hoveredItem = resolved
-                        if store.pinnedItem == nil {
-                            interactionState.triggerDetailChoreography(for: resolved.id)
-                        }
-                    }
-                } else if interactionState.hoveredRowID == rowKey {
-                    interactionState.hoveredRowID = nil
-                }
-            }
+            let resolved = store.resolveDisplayItem(byID: entry.linkedDisplayItemID)
+            interactionState.handleRowHoverChanged(
+                inside: inside,
+                rowKey: rowKey,
+                item: resolved,
+                horizonDays: nil,
+                in: store
+            )
         }
     }
 

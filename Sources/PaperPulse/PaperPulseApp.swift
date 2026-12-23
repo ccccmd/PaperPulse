@@ -568,6 +568,39 @@ final class PaperPulseAppDelegate: NSObject, NSApplicationDelegate {
         store.preferences.windowPinMode = .alwaysOnTop
         panel.applyPinMode(.alwaysOnTop)
 
+        // 8. Row-2 -> Row-1 Hover Handoff Stability, Rock-Steady Detail Card In-Place Switch & Detail-to-Row Return Guard
+        store.enableAllTenDomains()
+        store.pinnedItem = nil
+        store.hoveredItem = nil
+        interactionState.activeChoreographedItemID = nil
+        if store.conferenceItems.count >= 2 {
+            let conf1 = store.conferenceItems[0]
+            let conf2 = store.conferenceItems[1]
+            let key1 = "conferences-\(conf1.id)"
+            let key2 = "conferences-\(conf2.id)"
+
+            // First hover on Row 2 opens Detail Card; then slide Row 2 (exit) -> Row 1 (enter) across seam
+            interactionState.handleRowHoverChanged(inside: true, rowKey: key2, item: conf2, horizonDays: 14, in: store)
+            interactionState.handleRowHoverChanged(inside: false, rowKey: key2, item: conf2, horizonDays: 14, in: store)
+            interactionState.handleRowHoverChanged(inside: true, rowKey: key1, item: conf1, horizonDays: 7, in: store)
+
+            let immediateSteady = (interactionState.hoveredRowID == key1) &&
+                (store.hoveredItem?.id == conf1.id) &&
+                interactionState.detailStage1CardSettled &&
+                interactionState.detailStage2HeroUnblurred
+
+            RunLoop.current.run(until: Date().addingTimeInterval(0.09))
+            verify(immediateSteady && interactionState.hoveredRowID == key1 && store.hoveredItem?.id == conf1.id,
+                   "Sliding from Row 2 to Row 1 preserves seamless hover pill handoff and keeps open Detail Card 100% settled without opacity-0 flash")
+
+            // Leaving Detail Card back onto Row 1 must NOT dismiss hoveredItem after 140ms timer expires
+            interactionState.handleCursorInsideDetailCardChanged(true, in: store)
+            interactionState.handleCursorInsideDetailCardChanged(false, in: store)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.18))
+            verify(store.hoveredItem?.id == conf1.id,
+                   "Returning cursor from Detail Card onto Row 1 prevents delayed 140ms timer from wiping out active hoveredItem")
+        }
+
         return allPassed
     }
 }

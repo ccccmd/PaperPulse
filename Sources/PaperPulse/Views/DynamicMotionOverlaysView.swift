@@ -158,11 +158,13 @@ public struct LiveECGPulseBadgeView: View {
 
 public struct IslandOpticalEffectsOverlay: View {
     @ObservedObject public var interactionState: PanelInteractionState
+    @ObservedObject private var cursorOptics: CursorOpticsState
     public let cornerRadius: CGFloat
     public let rimTint: Color
 
     public init(interactionState: PanelInteractionState, cornerRadius: CGFloat, rimTint: Color) {
         self.interactionState = interactionState
+        self.cursorOptics = interactionState.cursorOptics
         self.cornerRadius = cornerRadius
         self.rimTint = rimTint
     }
@@ -176,9 +178,9 @@ public struct IslandOpticalEffectsOverlay: View {
             let h = max(1.0, islandFrame.height)
 
             ZStack {
-                // Effect A: Cursor-tracked surface foil sheen + 1.35pt cut-glass rim spotlight (zero idle ticks!)
+                // Effect A: Cursor-tracked surface foil sheen + 1.35pt cut-glass rim spotlight (zero idle ticks, isolated from list!)
                 if interactionState.isDynamicEffectsEnabled,
-                   let cursor = interactionState.cursorCanvasPoint,
+                   let cursor = cursorOptics.cursorCanvasPoint,
                    islandFrame.insetBy(dx: -140, dy: -140).contains(cursor) {
                     let localX = cursor.x - islandFrame.minX
                     let localY = cursor.y - islandFrame.minY
